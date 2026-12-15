@@ -1,0 +1,23 @@
+{
+  "type": "design",
+  "designSystems": [],
+  "primaryDesignSystem": null,
+  "assets": {
+    "聊轻 · Logo 与图标": {
+      "versions": [
+        {
+          "path": "index.html",
+          "createdAt": "2026-12-15T11:46:23.717Z",
+          "status": "needs-review",
+          "subtitle": "品牌标识：对话气泡 + 叶片；应用图标、透明底图形、单色图形、横向组合（浅/深底），含小尺寸与配色规范",
+          "viewport": {
+            "width": 1200,
+            "height": 1500
+          }
+        }
+      ]
+    }
+  },
+  "createdAt": "2026-12-15T11:46:23.728Z",
+  "updatedAt": "2026-12-15T11:46:23.728Z"
+}

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="聊轻 应用图标">
+  <defs>
+    <linearGradient id="lq-bg" gradientUnits="userSpaceOnUse" x1="140" y1="120" x2="884" y2="904">
+      <stop offset="0" stop-color="#4C8DFF"/>
+      <stop offset="0.55" stop-color="#2E8BF2"/>
+      <stop offset="1" stop-color="#22BFA0"/>
+    </linearGradient>
+    <clipPath id="lq-body">
+      <rect x="100" y="100" width="824" height="824" rx="186"/>
+    </clipPath>
+  </defs>
+
+  <!-- 圆角底板（macOS 图标网格：1024 画布、824 主体、186 圆角） -->
+  <g clip-path="url(#lq-body)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#lq-bg)"/>
+  </g>
+
+  <!-- 对话气泡 -->
+  <path fill="#ffffff" d="M386 278H638A124 124 0 0 1 762 402V526A124 124 0 0 1 638 650H512C506 692 468 728 398 746C424 706 436 678 438 650H386A124 124 0 0 1 262 526V402A124 124 0 0 1 386 278Z"/>
+
+  <!-- 叶片：让聊天变轻 -->
+  <g transform="rotate(38 512 464)">
+    <path fill="url(#lq-bg)" d="M512 364C562 408 562 520 512 564C462 520 462 408 512 364Z"/>
+    <path d="M512 390V538" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round"/>
+  </g>
+</svg>

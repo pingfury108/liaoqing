@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="508" viewBox="242 258 540 508" role="img" aria-label="聊轻">
+  <defs>
+    <linearGradient id="lq-mark" gradientUnits="userSpaceOnUse" x1="250" y1="270" x2="770" y2="760">
+      <stop offset="0" stop-color="#4C8DFF"/>
+      <stop offset="0.55" stop-color="#2E8BF2"/>
+      <stop offset="1" stop-color="#22BFA0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 对话气泡 -->
+  <path fill="url(#lq-mark)" d="M386 278H638A124 124 0 0 1 762 402V526A124 124 0 0 1 638 650H512C506 692 468 728 398 746C424 706 436 678 438 650H386A124 124 0 0 1 262 526V402A124 124 0 0 1 386 278Z"/>
+
+  <!-- 叶片 -->
+  <g transform="rotate(38 512 464)">
+    <path fill="#ffffff" d="M512 364C562 408 562 520 512 564C462 520 462 408 512 364Z"/>
+    <path d="M512 390V538" fill="none" stroke="url(#lq-mark)" stroke-width="14" stroke-linecap="round"/>
+  </g>
+</svg>

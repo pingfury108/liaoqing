@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聊轻 · Logo 与图标</title>
+<style>
+  :root {
+    --page: #f5f5f7;
+    --card: #ffffff;
+    --ink: #1c1c1e;
+    --ink-2: #5c5c64;
+    --ink-3: #7a7a82;
+    --line: #e3e3e7;
+    --blue: #2e8bf2;
+    --green: #22bfa0;
+    --dark: #1e1f22;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Noto Sans SC", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--ink);
+    font-family: var(--font); font-size: 14px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  .page { max-width: 1040px; margin: 0 auto; padding: 40px 28px 64px; }
+
+  .topbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
+  .topbar h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .01em; }
+  .topbar .meta { margin-top: 2px; font-size: 12px; color: var(--ink-3); }
+  .topbar .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .file-link {
+    display: inline-flex; align-items: center; gap: 5px; height: 27px; padding: 0 10px;
+    border: 1px solid var(--line); border-radius: 7px; background: var(--card);
+    font-size: 12px; color: var(--ink-2); text-decoration: none; white-space: nowrap;
+  }
+  .file-link:hover { color: var(--ink); border-color: #cfcfd6; }
+  .file-link svg { width: 12px; height: 12px; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+
+  .hero { display: grid; grid-template-columns: 300px minmax(0, 1fr); align-items: center; gap: 28px; padding: 34px 36px; }
+  .hero .icon-stage { display: flex; justify-content: center; }
+  .hero .icon-stage img { width: 248px; height: 248px; display: block; filter: drop-shadow(0 14px 26px rgba(31, 82, 170, .22)); }
+  .hero .brand { min-width: 0; }
+  .hero .eyebrow { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+  .hero h2 { margin: 6px 0 2px; font-size: 44px; line-height: 1.15; font-weight: 800; letter-spacing: .06em; }
+  .hero .tagline { font-size: 15px; color: var(--blue); font-weight: 600; letter-spacing: .04em; }
+  .hero p { margin: 12px 0 0; max-width: 470px; color: var(--ink-2); font-size: 13.5px; line-height: 1.8; }
+  .hero .idea { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 7px; background: #f0f1f4; color: var(--ink-2); font-size: 12px; }
+  .pill b { color: var(--ink); font-weight: 600; }
+
+  .section-title { display: flex; align-items: baseline; gap: 8px; margin: 30px 2px 12px; }
+  .section-title h3 { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: .01em; }
+  .section-title span { font-size: 12px; color: var(--ink-3); }
+
+  .assets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .asset { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .asset .stage { height: 148px; display: flex; align-items: center; justify-content: center; background: #fafafb; border-bottom: 1px solid var(--line); }
+  .asset .stage img { display: block; }
+  .asset .body { padding: 11px 13px 12px; }
+  .asset .name { font-size: 13px; font-weight: 600; }
+  .asset .note { margin-top: 2px; font-size: 11.5px; color: var(--ink-3); }
+  .asset .file { margin-top: 7px; font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
+
+  .dark-band { padding: 26px 30px; background: var(--dark); border-color: #2b2c30; color: #f2f2f7; border-radius: 16px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+  .dark-band img.lockup { width: 230px; height: auto; display: block; }
+  .dark-band .txt { flex: 1; min-width: 220px; font-size: 12.5px; color: #a6a6ad; line-height: 1.7; }
+  .dark-band .txt b { display: block; color: #f2f2f7; font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+  .dark-band .marks { display: flex; align-items: center; gap: 14px; }
+  .dark-band .marks img { display: block; }
+
+  .sizes { padding: 22px 26px; display: flex; flex-direction: column; gap: 16px; }
+  .size-row { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+  .size-row .rlabel { width: 58px; flex: none; font-size: 12px; color: var(--ink-3); }
+  .size-set { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
+  .size-item { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 10.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .size-item img { display: block; }
+  .size-row.dark { background: var(--dark); border-radius: 12px; padding: 14px 16px; }
+  .size-row.dark .rlabel, .size-row.dark .size-item { color: #8f8f97; }
+
+  .bottom { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+  .panel { padding: 20px 22px; }
+  .panel h4 { margin: 0 0 10px; font-size: 13px; font-weight: 700; }
+  .swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+  .swatch { width: 88px; }
+  .swatch .chip { height: 46px; border-radius: 9px; border: 1px solid rgba(0, 0, 0, .06); }
+  .swatch .nm { margin-top: 6px; font-size: 11.5px; font-weight: 600; }
+  .swatch .hex { font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); }
+  .rules { margin: 0; padding-left: 17px; color: var(--ink-2); font-size: 12.5px; line-height: 1.85; }
+  .rules li::marker { color: var(--ink-3); }
+  .rules b { color: var(--ink); font-weight: 600; }
+
+  footer { margin-top: 26px; font-size: 11.5px; color: var(--ink-3); text-align: center; }
+
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; padding: 26px 22px; text-align: center; }
+    .hero p { margin-left: auto; margin-right: auto; }
+    .hero .idea { justify-content: center; }
+    .assets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bottom { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    .assets { grid-template-columns: 1fr; }
+    .page { padding: 24px 14px 44px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="topbar">
+    <div>
+      <h1>聊轻 · Logo 与图标</h1>
+      <div class="meta">LiaoQing brand mark · SVG · 1024 网格 + 透明底图形</div>
+    </div>
+    <div class="chips">
+      <a class="file-link" href="../../assets/logo/liaoqing-app-icon.svg" download>应用图标 SVG</a>
+      <a class="file-link" href="../../assets/logo/liaoqing-mark.svg" download>品牌图形 SVG</a>
+      <a class="file-link" href="../../assets/logo/liaoqing-lockup.svg" download>横向组合 SVG</a>
+    </div>
+  </div>
+
+  <section class="card hero" data-screen-label="主标识">
+    <div class="icon-stage">
+      <img src="../../assets/logo/liaoqing-app-icon.svg" alt="聊轻应用图标">
+    </div>
+    <div class="brand">
+      <div class="eyebrow">LiaoQing</div>
+      <h2>聊轻</h2>
+      <div class="tagline">让聊天变轻</div>
+      <p>一个说话的<strong>气泡</strong>，中间托着一片<strong>叶子</strong>：气泡是聊天与附件，叶片是“轻”。不读消息内容，只帮你看清哪一块最占空间，再轻轻放下。</p>
+      <div class="idea">
+        <span class="pill"><b>对话气泡</b> 聊天 · 附件</span>
+        <span class="pill"><b>叶片</b> 轻盈 · 清理</span>
+        <span class="pill"><b>蓝青渐变</b> 清晰 · 克制</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="section-title"><h3>文件一览</h3><span>生产用 SVG 位于 assets/logo/</span></div>
+  <section class="assets">
+    <div class="card asset">
+      <div class="stage"><img src="../../assets/logo/liaoqing-app-icon.svg" width="96" height="96" alt="应用图标"></div>
+      <div class="body">
+        <div class="name">应用图标</div>
+        <div class="note">1024 画布 · macOS 圆角网格 · 彩色底板</div>
+        <div class="file">liaoqing-app-icon.svg</div>
+      </div>
+    </div>
+    <div class="card asset">
+      <div class="stage"><img src="../../assets/logo/liaoqing-mark.svg" width="104" height="98" alt="品牌图形"></div>
+      <div class="body">
+        <div class="name">品牌图形</div>
+        <div class="note">透明底 · 顶栏 / 关于页 / 网站</div>
+        <div class="file">liaoqing-mark.svg</div>
+      </div>
+    </div>
+    <div class="card asset">
+      <div class="stage"><img src="../../assets/logo/liaoqing-mark-mono.svg" width="104" height="98" alt="单色图形"></div>
+      <div class="body">
+        <div class="name">单色图形</div>
+        <div class="note">currentColor · 内联时随文字色变化</div>
+        <div class="file">liaoqing-mark-mono.svg</div>
+      </div>
+    </div>
+    <div class="card asset">
+      <div class="stage"><img src="../../assets/logo/liaoqing-lockup.svg" width="206" alt="横向组合"></div>
+      <div class="body">
+        <div class="name">横向组合</div>
+        <div class="note">浅底版；深底用 on-dark 变体</div>
+        <div class="file">liaoqing-lockup.svg</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="section-title"><h3>深色背景</h3><span>锁定的浅色字版本，避免反相或重新着色</span></div>
+  <section class="dark-band" data-screen-label="深色背景">
+    <img class="lockup" src="../../assets/logo/liaoqing-lockup-on-dark.svg" alt="聊轻 深色横向组合">
+    <div class="marks">
+      <img src="../../assets/logo/liaoqing-app-icon.svg" width="56" height="56" alt="应用图标">
+      <img src="../../assets/logo/liaoqing-mark.svg" width="58" height="54" alt="品牌图形">
+    </div>
+    <div class="txt"><b>liaoqing-lockup-on-dark.svg</b>横向组合的深底变体，字色 #F5F5F7；图形部分不变。</div>
+  </section>
+
+  <div class="section-title"><h3>小尺寸检查</h3><span>应用图标最小 32px；品牌图形最小 16px</span></div>
+  <section class="card sizes">
+    <div class="size-row">
+      <span class="rlabel">浅色</span>
+      <div class="size-set">
+        <div class="size-item"><img src="../../assets/logo/liaoqing-app-icon.svg" width="64" height="64" alt=""><span>64</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-app-icon.svg" width="48" height="48" alt=""><span>48</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-app-icon.svg" width="32" height="32" alt=""><span>32</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-app-icon.svg" width="24" height="24" alt=""><span>24</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-app-icon.svg" width="16" height="16" alt=""><span>16</span></div>
+        <span style="width:14px"></span>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-mark.svg" width="32" height="30" alt=""><span>32</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-mark.svg" width="24" height="23" alt=""><span>24</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-mark.svg" width="16" height="15" alt=""><span>16</span></div>
+      </div>
+    </div>
+    <div class="size-row dark">
+      <span class="rlabel">深色</span>
+      <div class="size-set">
+        <div class="size-item"><img src="../../assets/logo/liaoqing-app-icon.svg" width="64" height="64" alt=""><span>64</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-app-icon.svg" width="48" height="48" alt=""><span>48</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-app-icon.svg" width="32" height="32" alt=""><span>32</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-app-icon.svg" width="24" height="24" alt=""><span>24</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-app-icon.svg" width="16" height="16" alt=""><span>16</span></div>
+        <span style="width:14px"></span>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-mark.svg" width="32" height="30" alt=""><span>32</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-mark.svg" width="24" height="23" alt=""><span>24</span></div>
+        <div class="size-item"><img src="../../assets/logo/liaoqing-mark.svg" width="16" height="15" alt=""><span>16</span></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="bottom">
+    <section class="card panel">
+      <h4>品牌色</h4>
+      <div class="swatches">
+        <div class="swatch"><div class="chip" style="background:#4C8DFF"></div><div class="nm">晴蓝</div><div class="hex">#4C8DFF</div></div>
+        <div class="swatch"><div class="chip" style="background:#2E8BF2"></div><div class="nm">中蓝</div><div class="hex">#2E8BF2</div></div>
+        <div class="swatch"><div class="chip" style="background:#22BFA0"></div><div class="nm">青绿</div><div class="hex">#22BFA0</div></div>
+        <div class="swatch"><div class="chip" style="background:#ffffff"></div><div class="nm">气泡白</div><div class="hex">#FFFFFF</div></div>
+        <div class="swatch"><div class="chip" style="background:#1c1c1e"></div><div class="nm">墨色</div><div class="hex">#1C1C1E</div></div>
+      </div>
+    </section>
+    <section class="card panel">
+      <h4>使用规则</h4>
+      <ul class="rules">
+        <li><b>不拉伸、不旋转、不重新上色</b>；需要单色时用 <span style="font-family:var(--mono);font-size:11.5px">liaoqing-mark-mono.svg</span>。</li>
+        <li>图形四周留白 ≥ 图形宽度的 <b>1/4</b>；最小尺寸：图标 32px，图形 16px。</li>
+        <li>浅色背景用 <b>lockup.svg</b>，深色背景用 <b>lockup-on-dark.svg</b>。</li>
+        <li>应用图标沿用 macOS 网格（1024 画布 / 824 主体 / 圆角 186），可直接导出 .icns。</li>
+      </ul>
+    </section>
+  </div>
+
+  <footer>聊轻 LiaoQing · Logo v1 · 设计源文件与用法见 assets/logo/README.md</footer>
+</div>
+</body>
+</html>

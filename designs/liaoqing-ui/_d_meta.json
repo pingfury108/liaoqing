@@ -1,0 +1,23 @@
+{
+  "type": "design",
+  "designSystems": [],
+  "primaryDesignSystem": null,
+  "assets": {
+    "聊轻 · 主界面与清理确认": {
+      "versions": [
+        {
+          "path": "index.html",
+          "createdAt": "2026-12-15T11:06:03.531Z",
+          "status": "needs-review",
+          "subtitle": "1100×720 原生风格两栏界面：会话排行、类型占比、虚拟文件表、跨会话选择与硬链接提示、清理确认、隔离区、状态页（浅/深色）",
+          "viewport": {
+            "width": 1100,
+            "height": 720
+          }
+        }
+      ]
+    }
+  },
+  "createdAt": "2026-12-15T11:06:03.532Z",
+  "updatedAt": "2026-12-15T11:06:03.532Z"
+}
