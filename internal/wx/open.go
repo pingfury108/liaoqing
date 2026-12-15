@@ -2,6 +2,7 @@ package wx
 
 import (
 	"os/exec"
+	"path/filepath"
 	"runtime"
 )
 
@@ -16,6 +17,24 @@ func OpenWithDefaultApp(path string) error {
 		cmd = exec.Command("cmd", "/c", "start", "", path)
 	default:
 		cmd = exec.Command("xdg-open", path)
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+// RevealInFileManager 在系统文件管理器中显示该文件（macOS Finder / Windows 资源管理器 / Linux 打开所在目录）。
+func RevealInFileManager(path string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", "-R", path)
+	case "windows":
+		cmd = exec.Command("explorer", "/select,"+path)
+	default:
+		cmd = exec.Command("xdg-open", filepath.Dir(path))
 	}
 	if err := cmd.Start(); err != nil {
 		return err

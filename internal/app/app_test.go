@@ -553,10 +553,13 @@ func TestTreemapAggregatesManyFiles(t *testing.T) {
 	if strings.Contains(txt, "f00149.bin") {
 		t.Errorf("aggregated file should not be rendered as its own block")
 	}
-	// 点击「其余文件」切回列表查看全部
-	mustClick(t, tt, "其余文件")
+	// 底部提示条说明其余文件；点「列表查看全部」切回列表
+	if !strings.Contains(allText(tt), "仅显示最大的 120 个文件") {
+		t.Fatalf("treemap footer missing:\n%s", allText(tt))
+	}
+	mustClick(t, tt, "列表查看全部")
 	if !strings.Contains(allText(tt), "文件列表") {
-		t.Fatalf("other block click should switch to list view")
+		t.Fatalf("footer button should switch to list view")
 	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Errorf("untracked signal reads: %v", u)
@@ -671,5 +674,8 @@ func TestStartupLoadsCacheWithoutScanning(t *testing.T) {
 	}
 	if strings.Contains(allText(tt), "开始扫描") {
 		t.Fatalf("should show cached data, not start page")
+	}
+	if !strings.Contains(allText(tt), "上次扫描 ") {
+		t.Fatalf("cache time hint missing:\n%s", allText(tt))
 	}
 }

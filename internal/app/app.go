@@ -105,6 +105,8 @@ type App struct {
 	AccountMenuOpen *ui.Signal[bool]
 	ViewMode        *ui.Signal[int] // 0 列表；1 矩形树图（方块）
 	TreemapScope    *ui.Signal[int] // 0 会话级；1 当前会话文件级
+	BigKind         *ui.Signal[int] // 大文件页：0 全部，1 原始视频，2 缩略图
+	BigMode         *ui.Signal[int] // 大文件页：0 列表，1 方块
 
 	// 清理闭环（隔离区跨账号共享）
 	Q             *quarantine.Manager
@@ -136,6 +138,8 @@ type App struct {
 	started      bool
 	checkRunning func() bool
 	openFn       func(string) error
+	pickDirFn    func() (string, error)
+	thumbs       map[string]*ui.Signal[*ui.Bitmap]
 	recovered    bool
 }
 
@@ -226,6 +230,8 @@ func newAppBase() *App {
 		AccountMenuOpen: ui.NewSignal(false),
 		ViewMode:        ui.NewSignal(0),
 		TreemapScope:    ui.NewSignal(0),
+		BigKind:         ui.NewSignal(0),
+		BigMode:         ui.NewSignal(0),
 		Batches:         ui.NewSignalFunc([]quarantine.Batch(nil), nil),
 		QFilter:         ui.NewSignal(""),
 		Page:            ui.NewSignal(0),
@@ -249,6 +255,8 @@ func newAppBase() *App {
 		AliasDraft:      ui.NewSignal(""),
 		aliases:         map[string]string{},
 		aliasSigs:       map[string]*ui.Signal[string]{},
+		thumbs:          map[string]*ui.Signal[*ui.Bitmap]{},
+		pickDirFn:       defaultPickDir,
 		sel:             map[string]bool{},
 		rowSigs:         map[string]*ui.Signal[bool]{},
 		avatars:         map[string]*ui.Signal[*ui.Bitmap]{},
@@ -542,20 +550,27 @@ func (a *App) toggleFile(id string) {
 	a.onCheckboxChange(id)
 }
 
+// filePath 返回附件在当前账号下的真实路径，校验围栏与符号链接。
+func (a *App) filePath(f index.File) (string, error) {
+	if f.Session == "" || f.Rel == "" {
+		return "", fmt.Errorf("缺少文件路径")
+	}
+	return wx.CheckNoSymlink(a.Root.MessageTemp, f.Session+"/"+filepath.ToSlash(f.Rel))
+}
+
+func (a *App) filePathError(f index.File, err error) string {
+	if os.IsNotExist(err) {
+		return f.Name + "：文件已不存在，请重新扫描"
+	}
+	return f.Name + "：" + err.Error()
+}
+
 // openFile 用系统默认应用打开附件，方便快速预览以决定是否清理。
 // 只允许打开当前账号 MessageTemp 白名单内、非符号链接的真实文件。
 func (a *App) openFile(f index.File) {
-	if f.Session == "" || f.Rel == "" {
-		a.showResult("无法预览", []string{f.Name + "：缺少文件路径"})
-		return
-	}
-	path, err := wx.CheckNoSymlink(a.Root.MessageTemp, f.Session+"/"+filepath.ToSlash(f.Rel))
+	path, err := a.filePath(f)
 	if err != nil {
-		if os.IsNotExist(err) {
-			a.showResult("无法预览", []string{f.Name + "：文件已不存在，请重新扫描"})
-		} else {
-			a.showResult("无法预览", []string{f.Name + "：" + err.Error()})
-		}
+		a.showResult("无法预览", []string{a.filePathError(f, err)})
 		return
 	}
 	fn := a.openFn
@@ -564,6 +579,59 @@ func (a *App) openFile(f index.File) {
 	}
 	if err := fn(path); err != nil {
 		a.showResult("无法预览", []string{f.Name + "：" + err.Error()})
+	}
+}
+
+// revealFile 在系统文件管理器中显示附件。
+func (a *App) revealFile(f index.File) {
+	path, err := a.filePath(f)
+	if err != nil {
+		a.showResult("无法在访达中显示", []string{a.filePathError(f, err)})
+		return
+	}
+	if err := wx.RevealInFileManager(path); err != nil {
+		a.showResult("无法在访达中显示", []string{f.Name + "：" + err.Error()})
+	}
+}
+
+func (a *App) copyText(s string) {
+	if a.ctx != nil {
+		a.ctx.WriteClipboard(s)
+	}
+}
+
+func (a *App) copyFilePath(f index.File) {
+	path, err := a.filePath(f)
+	if err != nil {
+		a.showResult("无法复制文件路径", []string{a.filePathError(f, err)})
+		return
+	}
+	a.copyText(path)
+	if a.ctx != nil {
+		a.ctx.Toast("已复制文件路径")
+	}
+}
+
+func (a *App) copySessionID(f index.File) {
+	a.copyText(f.Session)
+	if a.ctx != nil {
+		a.ctx.Toast("已复制会话标识")
+	}
+}
+
+// fileContextMenu 是文件行的右键菜单。
+func (a *App) fileContextMenu(f index.File) func(m *ui.Menu) {
+	return func(m *ui.Menu) {
+		m.Item("用默认应用预览").OnClick(func() { a.openFile(f) })
+		m.Item("在访达中显示").OnClick(func() { a.revealFile(f) })
+		m.Item("复制文件路径").OnClick(func() { a.copyFilePath(f) })
+		m.Item("复制会话标识").OnClick(func() { a.copySessionID(f) })
+		m.Separator()
+		if a.sel[f.ID] {
+			m.Item("取消选中").OnClick(func() { a.toggleFile(f.ID) })
+		} else {
+			m.Item("选中").OnClick(func() { a.toggleFile(f.ID) })
+		}
 	}
 }
 

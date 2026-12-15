@@ -21,7 +21,6 @@ const (
 
 var (
 	tmBorderStyle = s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.10))
-	tmOtherBG     = s.LightDark(s.Hex("#ECEEF1"), s.Hex("#2C2E33"))
 	tmAreaStyle   = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Position(s.Relative), s.Overflow(s.Clip))
 )
 
@@ -98,49 +97,47 @@ func (a *App) sessionTreemapPage() {
 func (a *App) sessionTreemapView() {
 	ui.Dynamic(func() {
 		snap := a.Snap.Get()
-		ui.Box().Style(tmAreaStyle).Children(func() {
-			if snap == nil {
-				ui.Column().Style(pageStyle).Children(func() {
-					ui.Text("没有可显示的会话").Style(mutedStyle)
-				})
-				return
+		if snap == nil {
+			ui.Column().Style(pageStyle).Children(func() {
+				ui.Text("没有可显示的会话").Style(mutedStyle)
+			})
+			return
+		}
+		var entries []tmSessionEntry
+		var restCount int
+		var restBytes int64
+		for _, st := range snap.Sessions {
+			if st.LogicalBytes <= 0 {
+				continue
 			}
-			var entries []tmSessionEntry
-			var restCount int
-			var restBytes int64
-			for _, st := range snap.Sessions {
-				if st.LogicalBytes <= 0 {
-					continue
+			if len(entries) < tmMaxBlocks {
+				entries = append(entries, tmSessionEntry{st: st})
+			} else {
+				restCount++
+				restBytes += st.LogicalBytes
+			}
+		}
+		if len(entries) == 0 {
+			ui.Column().Style(pageStyle).Children(func() {
+				ui.Text("没有可显示的会话").Style(mutedStyle)
+			})
+			return
+		}
+		ui.Column().Style(s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Direction(s.Vertical))).Children(func() {
+			ui.Box().Style(tmAreaStyle).Children(func() {
+				values := make([]float64, 0, len(entries))
+				for _, e := range entries {
+					values = append(values, float64(e.st.LogicalBytes))
 				}
-				if len(entries) < tmMaxBlocks {
-					entries = append(entries, tmSessionEntry{st: st})
-				} else {
-					restCount++
-					restBytes += st.LogicalBytes
+				rects := treemap.Squarify(values, tmW, tmH)
+				for i, e := range entries {
+					a.sessionBlock(e.st, rects[i])
 				}
-			}
-			if len(entries) == 0 {
-				ui.Column().Style(pageStyle).Children(func() {
-					ui.Text("没有可显示的会话").Style(mutedStyle)
-				})
-				return
-			}
-			values := make([]float64, 0, len(entries)+1)
-			for _, e := range entries {
-				values = append(values, float64(e.st.LogicalBytes))
-			}
+			})
 			if restCount > 0 {
-				values = append(values, float64(restBytes))
-			}
-			rects := treemap.Squarify(values, tmW, tmH)
-			for i, e := range entries {
-				a.sessionBlock(e.st, rects[i])
-			}
-			if restCount > 0 {
-				a.treemapOtherBlock(rects[len(entries)],
-					fmt.Sprintf("其余 %d 个会话", restCount), formatBytes(restBytes),
-					func() { a.ViewMode.Set(0) }, "切换到列表查看全部会话",
-					"其余会话")
+				a.treemapFooter(fmt.Sprintf("仅显示最大的 %d 个会话", len(entries)),
+					fmt.Sprintf("其余 %d 个会话 · %s", restCount, formatBytes(restBytes)),
+					func() { a.ViewMode.Set(0) })
 			}
 		})
 	})
@@ -224,6 +221,17 @@ func (a *App) sessionAvatarView(st index.SessionStats, size float32) {
 	ui.Avatar(shortID(st.Session), nil).Style(style)
 }
 
+// sessionAvatarByID 按会话 ID 显示头像（详情页头部使用）。
+func (a *App) sessionAvatarByID(sid string, size float32) {
+	if snap := a.Snap.Peek(); snap != nil {
+		if st := snap.SessionOf(sid); st != nil && st.Avatar != "" {
+			a.sessionAvatarView(*st, size)
+			return
+		}
+	}
+	ui.Avatar(shortID(sid), nil).Style(s.Of(s.Width(size), s.Height(size)))
+}
+
 // fileTreemapPane 是文件级矩形树图（含筛选栏）：面积 ∝ 文件大小。
 func (a *App) fileTreemapPane(sid string) {
 	memo := a.sessionFilesMemo(sid)
@@ -232,65 +240,62 @@ func (a *App) fileTreemapPane(sid string) {
 		a.filterChips(memo)
 		ui.Dynamic(func() {
 			list := memo.Get()
-			ui.Box().Style(tmAreaStyle).Children(func() {
-				if sid == "" {
-					ui.Column().Style(pageStyle).Children(func() {
-						ui.Text("选择一个会话").Style(mutedStyle)
-					})
-					return
-				}
-				files := make([]index.File, 0, len(list))
-				for _, f := range list {
-					if f.Size > 0 {
-						files = append(files, f)
-					}
-				}
-				if len(files) == 0 {
-					ui.Column().Style(pageStyle).Children(func() {
-						ui.Text("没有可显示的附件").Style(mutedStyle)
-					})
-					return
-				}
-				sort.SliceStable(files, func(i, j int) bool {
-					if files[i].Size != files[j].Size {
-						return files[i].Size > files[j].Size
-					}
-					return files[i].ID < files[j].ID
+			if sid == "" {
+				ui.Column().Style(pageStyle).Children(func() {
+					ui.Text("选择一个会话").Style(mutedStyle)
 				})
-				var restCount int
-				var restBytes int64
-				if len(files) > tmMaxBlocks {
-					for _, f := range files[tmMaxBlocks:] {
-						restCount++
-						restBytes += f.Size
+				return
+			}
+			files := make([]index.File, 0, len(list))
+			for _, f := range list {
+				if f.Size > 0 {
+					files = append(files, f)
+				}
+			}
+			if len(files) == 0 {
+				ui.Column().Style(pageStyle).Children(func() {
+					ui.Text("没有可显示的附件").Style(mutedStyle)
+				})
+				return
+			}
+			sort.SliceStable(files, func(i, j int) bool {
+				if files[i].Size != files[j].Size {
+					return files[i].Size > files[j].Size
+				}
+				return files[i].ID < files[j].ID
+			})
+			var restCount int
+			var restBytes int64
+			if len(files) > tmMaxBlocks {
+				for _, f := range files[tmMaxBlocks:] {
+					restCount++
+					restBytes += f.Size
+				}
+				files = files[:tmMaxBlocks]
+			}
+			ui.Column().Style(s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Direction(s.Vertical))).Children(func() {
+				ui.Box().Style(tmAreaStyle).Children(func() {
+					values := make([]float64, 0, len(files))
+					for _, f := range files {
+						values = append(values, float64(f.Size))
 					}
-					files = files[:tmMaxBlocks]
-				}
-				values := make([]float64, 0, len(files)+1)
-				for _, f := range files {
-					values = append(values, float64(f.Size))
-				}
+					rects := treemap.Squarify(values, tmW, tmH)
+					snap := a.Snap.Get()
+					for i, f := range files {
+						a.fileBlock(f, snap, rects[i], false)
+					}
+				})
 				if restCount > 0 {
-					values = append(values, float64(restBytes))
-				}
-				rects := treemap.Squarify(values, tmW, tmH)
-				snap := a.Snap.Get()
-				for i, f := range files {
-					a.fileBlock(f, snap, rects[i])
-				}
-				if restCount > 0 {
-					a.treemapOtherBlock(rects[len(files)],
-						fmt.Sprintf("其余 %d 个文件", restCount), formatBytes(restBytes),
-						func() { a.ViewMode.Set(0) },
-						"其余文件合计大小；点击切换到列表查看",
-						"其余文件")
+					a.treemapFooter(fmt.Sprintf("仅显示最大的 %d 个文件", len(files)),
+						fmt.Sprintf("其余 %d 个文件 · %s", restCount, formatBytes(restBytes)),
+						func() { a.ViewMode.Set(0) })
 				}
 			})
 		})
 	})
 }
 
-func (a *App) fileBlock(f index.File, snap *index.Snapshot, r treemap.Rect) {
+func (a *App) fileBlock(f index.File, snap *index.Snapshot, r treemap.Rect, showSession bool) {
 	sig := a.rowSig(f.ID)
 	w, h := r.W, r.H
 	style := tmBlockStyle(r, tmBlockBG(f.Category),
@@ -317,8 +322,19 @@ func (a *App) fileBlock(f index.File, snap *index.Snapshot, r treemap.Rect) {
 		} else {
 			ui.Text(f.Name).Style(s.Of(s.FontSize(11.5), s.FontWeight(s.Medium), s.SingleLine(true)))
 		}
+		// 图片方块足够大时显示缩略图（视频/文档保留类型色块与标记）
+		if f.Category == wx.CatImage && f.Flags&wx.FlagThumbnail == 0 && w >= 190 && h >= 190 {
+			tsig := a.thumbSignal(f)
+			ui.Dynamic(func() {
+				if bmp := tsig.Get(); bmp != nil {
+					ui.Box().Style(s.Of(s.Width(s.Fill), s.Height(64), s.Radius(4), s.Overflow(s.Clip))).Children(func() {
+						ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					})
+				}
+			})
+		}
 		if w >= 90 && h >= 50 {
-			ui.Text(fileTreemapMeta(f, snap)).Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)))
+			ui.Text(a.fileTreemapMeta(f, snap, showSession)).Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)))
 		}
 		if w >= 170 && h >= 104 {
 			ui.Button("预览").Label("预览 " + f.Name).Tooltip("用系统默认应用打开").
@@ -328,8 +344,16 @@ func (a *App) fileBlock(f index.File, snap *index.Snapshot, r treemap.Rect) {
 	})
 }
 
-func fileTreemapMeta(f index.File, snap *index.Snapshot) string {
-	parts := []string{formatBytes(f.Size)}
+func (a *App) fileTreemapMeta(f index.File, snap *index.Snapshot, showSession bool) string {
+	parts := make([]string, 0, 5)
+	if showSession {
+		name := a.aliases[aliasKey(accountHashForRoot(a.Root), f.Session)]
+		if name == "" {
+			name = shortID(f.Session)
+		}
+		parts = append(parts, name)
+	}
+	parts = append(parts, formatBytes(f.Size))
 	if f.Flags&wx.FlagRawVideo != 0 {
 		parts = append(parts, "原始视频")
 	}
@@ -349,18 +373,19 @@ func fileTreemapMeta(f index.File, snap *index.Snapshot) string {
 	return strings.Join(parts, " · ")
 }
 
-func (a *App) treemapOtherBlock(r treemap.Rect, title, sub string, onClick func(), tip, label string) {
-	block := ui.Box().Style(tmBlockStyle(r, tmOtherBG)).Label(label).Tooltip(tip)
-	if onClick != nil {
-		block.OnClick(onClick)
-	}
-	block.Children(func() {
-		if r.W < 70 || r.H < 26 {
-			return
-		}
-		ui.Text(title).Style(s.Of(s.FontSize(12), s.FontWeight(s.Semibold), s.SingleLine(true)))
-		if r.H >= 44 {
-			ui.Text(sub).Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)))
-		}
+// treemapFooter 是树图底部提示条：说明只绘制前 N 项，其余项合并计数并提供切回列表的入口。
+func (a *App) treemapFooter(note, detail string, onList func()) {
+	ui.Row().Style(s.Of(
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
+		s.Height(30), s.Padding(0, 20),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
+	)).Children(func() {
+		ui.Text(note + " · " + detail).Style(s.Of(
+			s.FontSize(11.5), s.TextColor(s.Palette.TextMuted),
+			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+		))
+		ui.Button("列表查看全部").Label("列表查看全部").
+			Style(s.Of(s.FontSize(11), s.Padding(1, 8), s.Height(22))).
+			OnClick(onList)
 	})
 }

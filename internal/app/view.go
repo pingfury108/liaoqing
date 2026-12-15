@@ -146,6 +146,7 @@ func (a *App) titlebar() {
 		ui.Text("聊轻").Style(appNameStyle).Tooltip("只读扫描微信附件，不读取消息内容，也不写入微信目录")
 		ui.Spacer()
 		a.accountSelector()
+		ui.Button("大文件").Label("大文件").OnClick(func() { a.Page.Set(2) })
 		ui.Button(func() string {
 			if n := len(a.Batches.Get()); n > 0 {
 				return fmt.Sprintf("隔离区 · %d", n)
@@ -223,6 +224,9 @@ func (a *App) accountSelector() {
 				a.AccountMenuOpen.Set(false)
 				a.startScan()
 			})
+			ui.Button("选择其他微信目录…").Label("选择其他微信目录").Style(s.Of(s.Width(s.Fill), s.Justify(s.Start))).OnClick(func() {
+				a.chooseAccountDir()
+			})
 		})
 	})
 }
@@ -282,6 +286,13 @@ func (a *App) sidebar() {
 				}
 				return fmt.Sprintf("去重后 %s · %d 个会话", formatBytes(snap.DedupBytes), len(snap.Sessions))
 			}).Style(subStyle)
+			ui.Text(func() string {
+				snap := a.Snap.Get()
+				if snap == nil || snap.ScannedAt.IsZero() {
+					return ""
+				}
+				return "上次扫描 " + snap.ScannedAt.Local().Format("01-02 15:04")
+			}).Style(TinyMuted)
 		})
 
 		ui.Box().Style(s.Of(s.Padding(0, 12, 8, 12))).Children(func() {
@@ -413,7 +424,7 @@ func (a *App) main() {
 			case StatusNoPermission:
 				a.statePage("没有读取微信数据的权限",
 					"聊轻需要读取微信附件目录来计算占用，当前被系统拒绝访问。扫描全程只读，不会写入微信目录。请在系统设置 › 隐私与安全性 › 完全磁盘访问权限 中授权后重试。",
-					[]pageBtn{{"重新检测", func() { a.startScan() }}},
+					[]pageBtn{{"重新检测", func() { a.startScan() }}, {"选择目录…", func() { a.chooseAccountDir() }}},
 					nil)
 			case StatusUnsupported:
 				a.statePage("检测到微信 4.x 数据结构",
@@ -422,8 +433,8 @@ func (a *App) main() {
 					nil)
 			case StatusNoData:
 				a.statePage("没有找到微信数据",
-					"没有在默认位置找到微信 3.8.x 的附件目录。请确认已安装并登录过微信 3.8.x。",
-					[]pageBtn{{"重新检测", func() { a.startScan() }}},
+					"没有在默认位置找到微信 3.8.x 的附件目录。可以手动选择账号目录或 MessageTemp 目录。",
+					[]pageBtn{{"选择目录…", func() { a.chooseAccountDir() }}, {"重新检测", func() { a.startScan() }}},
 					nil)
 			case StatusError:
 				a.statePage("扫描失败",
@@ -515,6 +526,10 @@ func (a *App) mainReady() {
 			a.quarantinePage()
 			return
 		}
+		if v == 2 {
+			a.bigFilesPage()
+			return
+		}
 		ui.DynamicOn(a.ViewMode.Get, func(mode int) {
 			if mode == 1 {
 				ui.DynamicOn(a.TreemapScope.Get, func(scope int) {
@@ -545,7 +560,7 @@ func (a *App) sessionDetail(sid string) {
 	}
 	// 头部
 	ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(12, 20, 6, 20))).Children(func() {
-		ui.Avatar(shortID(sid), nil).Style(s.Of(s.Width(36), s.Height(36)))
+		a.sessionAvatarByID(sid, 36)
 		nameSig := a.aliasSignal(accountHashForRoot(a.Root), sid)
 		ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))).Children(func() {
 			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))).Children(func() {
@@ -649,7 +664,11 @@ func (a *App) sessionDetail(sid string) {
 	a.fileToolbar(sid, files, true)
 	a.filterChips(files)
 
-	// 文件表头
+	a.fileTableHeader()
+	a.fileList(sid, files)
+}
+
+func (a *App) fileTableHeader() {
 	ui.Row().Style(headRowStyle).Children(func() {
 		ui.Box().Style(s.Of(s.Width(22)))
 		ui.Text("文件名").Style(s.Of(headCell, s.Grow(1), s.MinWidth(0), s.SingleLine(true)))
@@ -664,8 +683,6 @@ func (a *App) sessionDetail(sid string) {
 			ui.Text("预览").Style(headCell)
 		})
 	})
-
-	a.fileList(sid, files)
 }
 
 func (a *App) fileList(sid string, files *ui.Memo[[]index.File]) {
@@ -681,7 +698,8 @@ func (a *App) fileList(sid string, files *ui.Memo[[]index.File]) {
 
 func (a *App) fileRow(f index.File) {
 	sig := a.rowSig(f.ID)
-	ui.Row().Style(fileRow, s.When(sig, rowSelected)).Children(func() {
+	row := ui.Row().Style(fileRow, s.When(sig, rowSelected)).ContextMenu(a.fileContextMenu(f))
+	row.Children(func() {
 		ui.Checkbox(sig, "").Label("选择 " + f.Name).
 			OnChange(func() { a.onCheckboxChange(f.ID) }).
 			Style(s.Of(s.Width(22)))
@@ -689,29 +707,7 @@ func (a *App) fileRow(f index.File) {
 			ui.Text(f.Name).Style(fileName).OnClick(func() { a.toggleFile(f.ID) })
 			ui.Text(f.Dir + "/").Style(filePath)
 		})
-		ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Width(colBadgesW))).Children(func() {
-			if f.Flags&wx.FlagRawVideo != 0 {
-				ui.Text("原始视频").Style(badgeStyle(colBadgeBlueBG, colBadgeBlueFG))
-			}
-			if f.Flags&wx.FlagThumbnail != 0 {
-				ui.Text("缩略图").Style(badgeStyle(colBadgeGrayBG, colBadgeGrayFG))
-			}
-			if f.Flags&wx.FlagUnknownCategory != 0 {
-				ui.Text("未识别类型").Style(badgeStyle(colBadgeGrayBG, colBadgeGrayFG))
-			}
-			if f.Group >= 0 {
-				// UI 读取当前快照：用绑定保持重扫后更新
-				if f.Flags&wx.FlagExternalLink != 0 {
-					ui.Text("外部硬链接").Style(badgeStyle(colBadgeRedBG, colBadgeRedFG))
-				} else {
-					n := 2
-					if snap := a.Snap.Peek(); snap != nil && int(f.Group) < len(snap.Groups) {
-						n = len(snap.Groups[f.Group].Files)
-					}
-					ui.Text(fmt.Sprintf("共享 ×%d", n)).Style(badgeStyle(colBadgeAmberBG, colBadgeAmberFG))
-				}
-			}
-		})
+		a.fileBadgesRow(f, colBadgesW)
 		ui.Box().Style(rightCell(colSizeW)).Children(func() {
 			ui.Text(formatBytes(f.Size)).Style(cellSize)
 		})
@@ -723,6 +719,32 @@ func (a *App) fileRow(f index.File) {
 				Style(s.Of(s.FontSize(11.5), s.Padding(2, 8), s.Height(24))).
 				OnClick(func() { a.openFile(f) })
 		})
+	})
+}
+
+// fileBadgesRow 在当前位置加入文件标记徽标行。
+func (a *App) fileBadgesRow(f index.File, width float32) {
+	ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Width(width))).Children(func() {
+		if f.Flags&wx.FlagRawVideo != 0 {
+			ui.Text("原始视频").Style(badgeStyle(colBadgeBlueBG, colBadgeBlueFG))
+		}
+		if f.Flags&wx.FlagThumbnail != 0 {
+			ui.Text("缩略图").Style(badgeStyle(colBadgeGrayBG, colBadgeGrayFG))
+		}
+		if f.Flags&wx.FlagUnknownCategory != 0 {
+			ui.Text("未识别类型").Style(badgeStyle(colBadgeGrayBG, colBadgeGrayFG))
+		}
+		if f.Group >= 0 {
+			if f.Flags&wx.FlagExternalLink != 0 {
+				ui.Text("外部硬链接").Style(badgeStyle(colBadgeRedBG, colBadgeRedFG))
+			} else {
+				n := 2
+				if snap := a.Snap.Peek(); snap != nil && int(f.Group) < len(snap.Groups) {
+					n = len(snap.Groups[f.Group].Files)
+				}
+				ui.Text(fmt.Sprintf("共享 ×%d", n)).Style(badgeStyle(colBadgeAmberBG, colBadgeAmberFG))
+			}
+		}
 	})
 }
 
