@@ -61,7 +61,7 @@ func (a *App) cleanupDialog() {
 				})
 
 				if a.WeChatRunning.Get() {
-					ui.Text("微信正在运行。请先退出微信再清理，避免文件被同时写入。").Style(s.Of(s.FontSize(12), s.TextColor(colWarn), s.Background(colBadgeAmberBG), s.Padding(8, 10), s.Radius(8), s.LineHeight(1.5)))
+					ui.Text("微信正在运行：你可以继续清理，但微信可能同时在读写文件，部分文件可能提示占用或稍后重新下载。建议先退出微信。").Style(s.Of(s.FontSize(12), s.TextColor(colWarn), s.Background(colBadgeAmberBG), s.Padding(8, 10), s.Radius(8), s.LineHeight(1.5)))
 				}
 				if len(cv.Sum.IncompleteGroups) > 0 {
 					ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))).Children(func() {
@@ -79,8 +79,13 @@ func (a *App) cleanupDialog() {
 				cancel := ui.Button("取消").Style(s.Of(s.MinWidth(64)))
 				cancel.OnClick(func() { a.CleanupOpen.Set(false) })
 				cancel.Focus()
-				ui.PrimaryButton("移入隔离区").Disabled(func() bool {
-					return a.WeChatRunning.Get() || a.Busy.Get()
+				ui.PrimaryButton(func() string {
+					if a.WeChatRunning.Get() {
+						return "仍要移入隔离区"
+					}
+					return "移入隔离区"
+				}).Label("移入隔离区").Disabled(func() bool {
+					return a.Busy.Get()
 				}).OnClick(func() { a.confirmCleanup() })
 			})
 		})
@@ -152,12 +157,12 @@ func (a *App) quarantinePage() {
 			}).Style(mutedStyle)
 		})
 		ui.Box().Style(s.Of(s.Padding(0, 20, 8, 20))).Children(func() {
-			ui.Text("隔离区与微信数据位于同一磁盘卷：这里的文件尚未释放磁盘空间，永久删除后才会释放；还原需要退出微信。").
+			ui.Text("隔离区与微信数据位于同一磁盘卷：这里的文件尚未释放磁盘空间，永久删除后才会释放；建议退出微信后再还原。").
 				Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Background(colBadgeBlueBG), s.Padding(8, 10), s.Radius(8), s.LineHeight(1.55)))
 		})
 		ui.Show(func() bool { return a.WeChatRunning.Get() }, func() {
 			ui.Box().Style(s.Of(s.Padding(0, 20, 8, 20))).Children(func() {
-				ui.Text("微信正在运行：退出微信后才能还原文件到微信目录。").Style(s.Of(s.FontSize(12), s.TextColor(colWarn)))
+				ui.Text("微信正在运行：仍可还原，但若微信同时生成同名文件，冲突条目会保留在隔离区。建议退出微信后再还原。").Style(s.Of(s.FontSize(12), s.TextColor(colWarn)))
 			})
 		})
 		ui.Show(func() bool { return len(a.accountList()) > 1 }, func() {
@@ -221,7 +226,7 @@ func (a *App) batchCard(b quarantine.Batch) {
 				}
 				ui.Text(fmt.Sprintf("%s · %s · %d 项 · %s · 可还原", b.CreatedAt.Local().Format("2006-01-02 15:04"), acct, len(b.Items), formatBytes(b.Bytes))).Style(TinyMuted)
 			})
-			ui.Button("还原此批").Disabled(func() bool { return a.WeChatRunning.Get() || a.Busy.Get() }).OnClick(func() { a.restoreBatch(b.ID) })
+			ui.Button("还原此批").Disabled(func() bool { return a.Busy.Get() }).OnClick(func() { a.restoreBatch(b.ID) })
 			ui.Button("永久删除…").Disabled(func() bool { return a.Busy.Get() }).OnClick(func() { a.openPurge(b.ID) })
 		})
 		if b.Pending > 0 {

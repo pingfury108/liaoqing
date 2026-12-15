@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -111,11 +110,7 @@ func (a *App) confirmCleanup() {
 	if cv == nil || len(cv.Files) == 0 {
 		return
 	}
-	if a.refreshRunning() {
-		a.CleanupOpen.Set(false)
-		a.showResult("无法清理", []string{"微信正在运行。请先退出微信再清理，避免文件被同时写入。"})
-		return
-	}
+	a.refreshRunning()
 	m := a.cur
 	if m == nil {
 		return
@@ -133,9 +128,6 @@ func (a *App) confirmCleanup() {
 
 func (a *App) finishMove(m *AccountModel, res quarantine.BatchResult, err error) {
 	if err != nil {
-		if errors.Is(err, quarantine.ErrWeChatRunning) {
-			a.WeChatRunning.Set(true)
-		}
 		if len(res.Result.Failed) > 0 {
 			a.showResult("无法清理：未通过清理前校验", failureLines(res.Result.Failed))
 			return
@@ -175,10 +167,7 @@ func (a *App) restoreBatch(batchID string) {
 	if a.Busy.Peek() {
 		return
 	}
-	if a.refreshRunning() {
-		a.showResult("无法还原", []string{"微信正在运行。请先退出微信再还原，避免文件被同时写入。"})
-		return
-	}
+	a.refreshRunning()
 	var target *AccountModel
 	if b := a.batchByID(batchID); b != nil {
 		target = a.modelByDir(b.AccountDir)
@@ -193,9 +182,6 @@ func (a *App) restoreBatch(batchID string) {
 
 func (a *App) finishRestore(target *AccountModel, res quarantine.Result, err error) {
 	if err != nil {
-		if errors.Is(err, quarantine.ErrWeChatRunning) {
-			a.WeChatRunning.Set(true)
-		}
 		a.loadBatches()
 		a.showResult("无法还原", []string{err.Error()})
 		return

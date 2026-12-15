@@ -2,7 +2,6 @@ package quarantine
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -179,21 +178,26 @@ func TestPathEscapeAndWhitelist(t *testing.T) {
 	}
 }
 
-func TestWeChatRunningBlocksMoveAndRestore(t *testing.T) {
+func TestMoveRestoreWhileWeChatRunningAllowed(t *testing.T) {
 	m, root, snap := setup(t)
 	files := filesOf(t, snap, "s1")
+	m.Running = func() bool { return true }
+	// 清理不再强制要求退出微信，由上层 UI 提示并让用户选择。
 	moved, err := m.Move(context.Background(), root, files)
+	if err != nil {
+		t.Fatalf("move while running should be allowed: %v", err)
+	}
+	if len(moved.Result.Succeeded) != len(files) {
+		t.Fatalf("moved = %+v", moved.Result)
+	}
+	if _, err := m.Restore(context.Background(), moved.Batch.ID, nil); err != nil {
+		t.Fatalf("restore while running should be allowed: %v", err)
+	}
+	// 隔离区永久删除同样不受微信运行影响
+	moved, err = m.Move(context.Background(), root, files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Running = func() bool { return true }
-	if _, err := m.Move(context.Background(), root, files); !errors.Is(err, ErrWeChatRunning) {
-		t.Errorf("move err = %v, want ErrWeChatRunning", err)
-	}
-	if _, err := m.Restore(context.Background(), moved.Batch.ID, nil); !errors.Is(err, ErrWeChatRunning) {
-		t.Errorf("restore err = %v, want ErrWeChatRunning", err)
-	}
-	// 隔离区永久删除不依赖微信退出
 	if _, err := m.Purge(context.Background(), moved.Batch.ID, nil); err != nil {
 		t.Errorf("purge while running: %v", err)
 	}

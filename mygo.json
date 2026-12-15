@@ -6,7 +6,8 @@
   "out": "build",
   "updates": {
     "publicKey": "UKKJixkcfqwQ3cCGYsgWYmAhR+pMmc5/ne2A78NAOg4=",
-    "github": "pingfury108/liaoqing"
+    "github": "pingfury108/liaoqing",
+    "deltas": 1
   },
   "ios": { "minimumSystemVersion": "17.0" },
   "android": { "minSdk": 26 }

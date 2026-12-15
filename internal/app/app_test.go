@@ -212,7 +212,7 @@ func TestCleanupMoveRestoreAndPurge(t *testing.T) {
 	}
 }
 
-func TestWeChatRunningBlocksCleanup(t *testing.T) {
+func TestWeChatRunningAllowsCleanupWithChoice(t *testing.T) {
 	env := newTestEnv(t)
 	env.app.SyncOps = true
 	env.app.checkRunning = func() bool { return true }
@@ -220,28 +220,30 @@ func TestWeChatRunningBlocksCleanup(t *testing.T) {
 	docPath := filepath.Join(env.mt, "aaaa1111bbbb2222", "File", "doc.pdf")
 	mustClick(t, tt, "选择 doc.pdf")
 	mustClick(t, tt, "清理…")
-	if !strings.Contains(allText(tt), "微信正在运行") {
-		t.Fatalf("dialog should warn WeChat running:\n%s", allText(tt))
+	txt := allText(tt)
+	if !strings.Contains(txt, "微信正在运行") || !strings.Contains(txt, "仍要移入隔离区") {
+		t.Fatalf("dialog should warn and allow continuing while WeChat runs:\n%s", txt)
 	}
-	// 确认按钮应被禁用：点击无效，文件仍在原处
-	_ = tt.Click("移入隔离区")
-	if _, err := os.Stat(docPath); err != nil {
-		t.Fatalf("file must remain when WeChat is running")
+	// 用户选择继续：允许移入隔离区
+	mustClick(t, tt, "移入隔离区")
+	if _, err := os.Stat(docPath); !os.IsNotExist(err) {
+		t.Fatalf("file should be moved even while WeChat is running")
 	}
-	// 隔离区还原也被拒绝
-	env.app.CleanupOpen.Set(false)
-	env.app.checkRunning = func() bool { return false }
-	env.app.openCleanup()
-	env.app.confirmCleanup()
 	if len(env.app.Batches.Peek()) != 1 {
-		t.Fatalf("move should succeed when WeChat is quit")
+		t.Fatalf("expected one batch after move")
 	}
-	env.app.checkRunning = func() bool { return true }
-	env.app.Page.Set(1)
+	// 隔离区还原同样不被强制拦截，仅显示提示
+	mustClick(t, tt, "隔离区")
 	tt.Frame()
+	if !strings.Contains(allText(tt), "微信正在运行") {
+		t.Fatalf("quarantine page should warn while WeChat runs:\n%s", allText(tt))
+	}
 	mustClick(t, tt, "还原此批")
-	if !tt.HasText("无法还原") {
-		t.Errorf("restore while running should show result dialog:\n%s", allText(tt))
+	if _, err := os.Stat(docPath); err != nil {
+		t.Fatalf("restore should succeed while WeChat is running: %v", err)
+	}
+	if len(env.app.Batches.Peek()) != 0 {
+		t.Fatalf("quarantine should be empty after restore")
 	}
 }
 

@@ -204,9 +204,6 @@ func sameVolume(a, b string) (bool, error) {
 // Preflight 校验全局前置条件与每个文件的身份；不修改磁盘。
 // files 必须属于 root 对应的账号。
 func (m *Manager) Preflight(root wx.Root, files []index.File) ([]Failure, error) {
-	if m.wechatRunning() {
-		return nil, ErrWeChatRunning
-	}
 	if len(files) == 0 {
 		return nil, ErrNoSelection
 	}
@@ -622,9 +619,6 @@ func selectItems(man *Manifest, ids []string, allowedState string) map[int]bool 
 // Restore 把批次中的文件移回原路径；ids 为空则还原整批。
 func (m *Manager) Restore(ctx context.Context, batchID string, ids []string) (Result, error) {
 	var res Result
-	if m.wechatRunning() {
-		return res, ErrWeChatRunning
-	}
 	bd := m.batchDir(batchID)
 	man, err := readManifest(m.manifestPath(batchID))
 	if err != nil {
