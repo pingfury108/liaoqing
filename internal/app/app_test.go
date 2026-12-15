@@ -306,3 +306,253 @@ func itoa(i int) string {
 	}
 	return string(b[p:])
 }
+
+func addSecondAccount(t *testing.T, a *App) (wx.Root, *index.Snapshot, string) {
+	t.Helper()
+	acct := filepath.Join(t.TempDir(), "acct2")
+	mt := filepath.Join(acct, "Message", "MessageTemp")
+	sess := "bbbb5555cccc6666"
+	writeTestFile(t, filepath.Join(mt, sess, "File", "note.txt"), 640)
+	root := wx.Root{AccountDir: acct, MessageTemp: mt, AccountHash: "acct2"}
+	snap, err := index.Scan(context.Background(), root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := a.addAccount(root)
+	m.Snap = snap
+	m.Status = int(StatusReady)
+	m.Session = sess
+	return root, snap, sess
+}
+
+func TestMultiAccountSwitchKeepsScopedSelection(t *testing.T) {
+	env := newTestEnv(t)
+	addSecondAccount(t, env.app)
+	tt := ui.NewTester(env.app.View, 1100, 720)
+
+	// 账号 1 勾选 doc.pdf
+	mustClick(t, tt, "选择 doc.pdf")
+	if v := env.app.Sel.Peek(); v == nil || v.Count != 1 {
+		t.Fatalf("account1 selection = %+v", v)
+	}
+	// 打开账号菜单并切到账号 2
+	mustClick(t, tt, "切换账号")
+	if !strings.Contains(allText(tt), "账号 acct2") {
+		t.Fatalf("account menu missing account 2:\n%s", allText(tt))
+	}
+	mustClick(t, tt, "账号 acct2")
+	if !tt.HasText("note.txt") {
+		t.Fatalf("account2 files not shown:\n%s", allText(tt))
+	}
+	if v := env.app.Sel.Peek(); v == nil || v.Count != 0 {
+		t.Fatalf("selection should be scoped to account2, got %+v", v)
+	}
+	// 账号 2 勾选自己的文件
+	mustClick(t, tt, "选择 note.txt")
+	if v := env.app.Sel.Peek(); v == nil || v.Count != 1 || v.Logical != 640 {
+		t.Fatalf("account2 selection = %+v", v)
+	}
+	// 切回账号 1，选区恢复
+	mustClick(t, tt, "切换账号")
+	mustClick(t, tt, "账号 acct")
+	if v := env.app.Sel.Peek(); v == nil || v.Count != 1 || v.Logical != 300 {
+		t.Fatalf("account1 selection after switch back = %+v", v)
+	}
+	if !tt.HasText("doc.pdf") {
+		t.Fatalf("account1 files not restored:\n%s", allText(tt))
+	}
+}
+
+func TestMultiAccountQuarantineRestoreToOwner(t *testing.T) {
+	env := newTestEnv(t)
+	root2, _, _ := addSecondAccount(t, env.app)
+	tt := ui.NewTester(env.app.View, 1100, 720)
+
+	// 账号 1 移入隔离区
+	docPath := filepath.Join(env.mt, "aaaa1111bbbb2222", "File", "doc.pdf")
+	mustClick(t, tt, "选择 doc.pdf")
+	mustClick(t, tt, "清理…")
+	mustClick(t, tt, "移入隔离区")
+	batches := env.app.Batches.Peek()
+	if len(batches) != 1 || batches[0].AccountDir != env.root.AccountDir {
+		t.Fatalf("batch account = %+v", batches)
+	}
+	if _, err := os.Stat(docPath); !os.IsNotExist(err) {
+		t.Fatalf("doc.pdf should be moved")
+	}
+
+	// 切到账号 2，再从隔离区还原：文件应回到账号 1，而不是当前账号 2
+	mustClick(t, tt, "切换账号")
+	mustClick(t, tt, "账号 acct2")
+	mustClick(t, tt, "隔离区")
+	if !strings.Contains(allText(tt), "账号 acct") {
+		t.Fatalf("batch card should show owner account:\n%s", allText(tt))
+	}
+	// 账号筛选：筛选 acct2 时应提示没有批次
+	mustClick(t, tt, "acct2")
+	if !tt.HasText("这个账号下没有隔离批次") {
+		t.Fatalf("filter should hide account1 batches:\n%s", allText(tt))
+	}
+	mustClick(t, tt, "全部账号")
+	mustClick(t, tt, "还原此批")
+	if _, err := os.Stat(docPath); err != nil {
+		t.Fatalf("doc.pdf should be restored to owner account: %v", err)
+	}
+	if strings.Contains(allText(tt), "隔离区是空的") == false {
+		t.Fatalf("quarantine should be empty after restore:\n%s", allText(tt))
+	}
+	// 账号 2 文件未受影响
+	note2 := filepath.Join(root2.MessageTemp, "bbbb5555cccc6666", "File", "note.txt")
+	if _, err := os.Stat(note2); err != nil {
+		t.Fatalf("account2 file should be untouched: %v", err)
+	}
+	// 切回账号 1，还原后的文件出现在列表与快照中
+	mustClick(t, tt, "切换账号")
+	mustClick(t, tt, "账号 acct")
+	if !tt.HasText("doc.pdf") {
+		t.Fatalf("restored file not shown in account1 after switching back:\n%s", allText(tt))
+	}
+	if _, ok := env.app.Snap.Peek().FileByID("aaaa1111bbbb2222/File/doc.pdf"); !ok {
+		t.Errorf("account1 snapshot missing restored file")
+	}
+}
+
+func TestStartupDoesNotAutoScan(t *testing.T) {
+	base := t.TempDir()
+	acct := filepath.Join(base, "acct")
+	mt := filepath.Join(acct, "Message", "MessageTemp")
+	writeTestFile(t, filepath.Join(mt, "sess1", "File", "a.pdf"), 128)
+	root := wx.Root{AccountDir: acct, MessageTemp: mt, AccountHash: "acct"}
+	a := New([]wx.Root{root})
+	if a.Status.Peek() != int(StatusIdle) {
+		t.Fatalf("startup status = %d, want Idle", a.Status.Peek())
+	}
+	tt := ui.NewTester(a.View, 1100, 720)
+	txt := allText(tt)
+	for _, want := range []string{"开始体检", "开始扫描", "尚未扫描"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("startup page missing %q:\n%s", want, txt)
+		}
+	}
+	// 未点击开始前，状态保持 Idle，不产生扫描快照
+	tt.Frame()
+	if a.Status.Peek() != int(StatusIdle) || a.Snap.Peek() != nil {
+		t.Fatalf("app auto started scanning: status=%d snap=%v", a.Status.Peek(), a.Snap.Peek())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("untracked signal reads: %v", u)
+	}
+}
+
+func TestPreviewOpensWithSystemDefault(t *testing.T) {
+	env := newTestEnv(t)
+	var opened []string
+	env.app.openFn = func(path string) error {
+		opened = append(opened, path)
+		return nil
+	}
+	tt := ui.NewTester(env.app.View, 1100, 720)
+	mustClick(t, tt, "预览 347_1796819165_raw.mp4")
+	want := filepath.Join(env.mt, "aaaa1111bbbb2222", "Video", "347_1796819165_raw.mp4")
+	if len(opened) != 1 || opened[0] != want {
+		t.Fatalf("opened = %v, want %q", opened, want)
+	}
+	if v := env.app.Sel.Peek(); v == nil || v.Count != 0 {
+		t.Fatalf("preview must not change selection: %+v", v)
+	}
+	// 文件已不存在时显示原因，不静默失败
+	if err := os.Remove(want); err != nil {
+		t.Fatal(err)
+	}
+	mustClick(t, tt, "预览 347_1796819165_raw.mp4")
+	if !tt.HasText("无法预览") {
+		t.Fatalf("missing file should show result dialog:\n%s", allText(tt))
+	}
+	if !strings.Contains(allText(tt), "文件已不存在") {
+		t.Fatalf("result dialog should explain missing file:\n%s", allText(tt))
+	}
+}
+
+func TestTreemapViewDrillDownSelectPreview(t *testing.T) {
+	env := newTestEnv(t)
+	var opened []string
+	env.app.openFn = func(path string) error {
+		opened = append(opened, path)
+		return nil
+	}
+	tt := ui.NewTester(env.app.View, 1100, 720)
+
+	mustClick(t, tt, "方块")
+	txt := allText(tt)
+	for _, want := range []string{"全部会话 · 按占用大小", "会话方块 aaaa1111bbbb2222"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("session treemap missing %q:\n%s", want, txt)
+		}
+	}
+	// 点击会话方块进入文件级树图
+	mustClick(t, tt, "会话方块 aaaa1111bbbb2222")
+	txt = allText(tt)
+	for _, want := range []string{"返回所有会话", "347_1796819165_raw.mp4", "doc.pdf"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("file treemap missing %q:\n%s", want, txt)
+		}
+	}
+	// 勾选文件（只切换一次）
+	mustClick(t, tt, "选择 doc.pdf")
+	if v := env.app.Sel.Peek(); v == nil || v.Count != 1 || v.Logical != 300 {
+		t.Fatalf("selection after treemap checkbox = %+v", v)
+	}
+	// 预览按钮不改变选区
+	mustClick(t, tt, "预览 doc.pdf")
+	if len(opened) != 1 || !strings.HasSuffix(opened[0], filepath.Join("aaaa1111bbbb2222", "File", "doc.pdf")) {
+		t.Fatalf("opened = %v", opened)
+	}
+	if v := env.app.Sel.Peek(); v == nil || v.Count != 1 {
+		t.Fatalf("preview changed selection: %+v", v)
+	}
+	// 返回会话级并切回列表
+	mustClick(t, tt, "返回所有会话")
+	if !strings.Contains(allText(tt), "会话方块 aaaa1111bbbb2222") {
+		t.Fatalf("back to session treemap failed:\n%s", allText(tt))
+	}
+	mustClick(t, tt, "列表")
+	if !strings.Contains(allText(tt), "文件列表") {
+		t.Fatalf("switch back to list failed:\n%s", allText(tt))
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("untracked signal reads: %v", u)
+	}
+}
+
+func TestTreemapAggregatesManyFiles(t *testing.T) {
+	files := make([]index.File, 0, 150)
+	for i := 0; i < 150; i++ {
+		name := "f" + pad5(i) + ".bin"
+		files = append(files, index.File{
+			ID: index.FileID("sess", "File/"+name), Session: "sess",
+			Category: wx.CatFile, Dir: "File", Rel: "File/" + name, Name: name,
+			Size: int64(150 - i), ModTime: time.Now().UnixNano(), Group: -1,
+		})
+	}
+	root := wx.Root{AccountDir: "/tmp/acct", MessageTemp: "/tmp/mt", AccountHash: "acct"}
+	snap := index.Rebuild(root, files, nil, time.Now(), nil)
+	a := NewWithSnapshot(root, snap, t.TempDir())
+	tt := ui.NewTester(a.View, 1100, 720)
+	mustClick(t, tt, "方块")
+	mustClick(t, tt, "会话方块 sess")
+	txt := allText(tt)
+	if !strings.Contains(txt, "其余 30 个文件") {
+		t.Fatalf("treemap should aggregate files beyond cap:\n%s", txt)
+	}
+	if strings.Contains(txt, "f00149.bin") {
+		t.Errorf("aggregated file should not be rendered as its own block")
+	}
+	// 点击「其余文件」切回列表查看全部
+	mustClick(t, tt, "其余文件")
+	if !strings.Contains(allText(tt), "文件列表") {
+		t.Fatalf("other block click should switch to list view")
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("untracked signal reads: %v", u)
+	}
+}

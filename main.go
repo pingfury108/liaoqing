@@ -14,14 +14,17 @@ import (
 	"github.com/pingfury108/liaoqing/internal/wx"
 )
 
-// newApp 定位微信数据并创建应用状态。找不到数据或版本不支持时，
+// newApp 定位所有微信账号并创建应用状态。找不到数据或版本不支持时，
 // 窗口仍会打开并显示对应的状态页。
 func newApp() *app.App {
-	root, err := wx.Discover()
-	if err == nil {
-		return app.New(root, true)
+	roots, err := wx.DiscoverAccounts()
+	if err == nil && len(roots) > 0 {
+		return app.New(roots)
 	}
-	a := app.New(wx.Root{}, false)
+	if err == nil {
+		err = wx.ErrNoData
+	}
+	a := app.New(nil)
 	a.ErrText.Set(err.Error())
 	switch {
 	case errors.Is(err, wx.ErrNoPermission):

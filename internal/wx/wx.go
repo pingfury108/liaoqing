@@ -107,43 +107,50 @@ func isThumbName(lower string) bool {
 	return false
 }
 
-// Discover 在默认位置查找微信 3.8.x 账号数据。
-// 找到 4.x 结构时返回 ErrUnsupported；权限不足返回 ErrNoPermission。
-func Discover() (Root, error) {
+// DiscoverAccounts 在默认位置查找所有微信 3.8.x 账号，按最近修改时间降序
+// （最近活跃的账号在前）。没有任何账号时返回 ErrNoData；此时若发现 4.x
+// 的 xwechat_files 目录，返回 ErrUnsupported；权限不足返回 ErrNoPermission。
+func DiscoverAccounts() ([]Root, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return Root{}, err
+		return nil, err
 	}
 	return discoverIn(home)
 }
 
-// discoverIn 便于测试时注入 home。
-func discoverIn(home string) (Root, error) {
-	// 4.x：xwechat_files 可能在 ~/Documents 或 ~/Library/... 下。
-	for _, p := range []string{
-		filepath.Join(home, "Documents", "xwechat_files"),
-		filepath.Join(home, "Library", "Containers", "com.tencent.xinWeChat", "Data", "Documents", "xwechat_files"),
-	} {
-		if st, err := os.Stat(p); err == nil && st.IsDir() {
-			return Root{}, fmt.Errorf("%w: 检测到微信 4.x 的 xwechat_files 目录", ErrUnsupported)
-		}
+// Discover 返回最近活跃的一个账号（兼容单账号场景）。
+func Discover() (Root, error) {
+	rs, err := DiscoverAccounts()
+	if err != nil {
+		return Root{}, err
 	}
+	if len(rs) == 0 {
+		return Root{}, fmt.Errorf("%w: 未找到微信 3.8.x 账号数据", ErrNoData)
+	}
+	return rs[0], nil
+}
 
+// discoverIn 便于测试时注入 home，返回所有合法账号。
+func discoverIn(home string) ([]Root, error) {
 	base := filepath.Join(home, "Library", "Containers", "com.tencent.xinWeChat",
 		"Data", "Library", "Application Support", "com.tencent.xinWeChat")
 	entries, err := os.ReadDir(base)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return Root{}, fmt.Errorf("%w: 未找到微信数据目录", ErrNoData)
+			if has4x(home) {
+				return nil, fmt.Errorf("%w: 检测到微信 4.x 的 xwechat_files 目录", ErrUnsupported)
+			}
+			return nil, fmt.Errorf("%w: 未找到微信数据目录", ErrNoData)
 		}
 		if errors.Is(err, os.ErrPermission) {
-			return Root{}, fmt.Errorf("%w: %v", ErrNoPermission, err)
+			return nil, fmt.Errorf("%w: %v", ErrNoPermission, err)
 		}
-		return Root{}, err
+		return nil, err
 	}
 
 	// 3.8.x 结构：<base>/<版本目录>/<账号哈希>/Message/MessageTemp
 	var candidates []Root
+	seen := map[string]bool{}
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -152,7 +159,7 @@ func discoverIn(home string) (Root, error) {
 		accts, err := os.ReadDir(verDir)
 		if err != nil {
 			if errors.Is(err, os.ErrPermission) {
-				return Root{}, fmt.Errorf("%w: %v", ErrNoPermission, err)
+				return nil, fmt.Errorf("%w: %v", ErrNoPermission, err)
 			}
 			continue
 		}
@@ -161,20 +168,43 @@ func discoverIn(home string) (Root, error) {
 				continue
 			}
 			if r, err := Validate(filepath.Join(verDir, a.Name())); err == nil {
-				candidates = append(candidates, r)
+				abs := filepath.Clean(r.AccountDir)
+				if !seen[abs] {
+					seen[abs] = true
+					candidates = append(candidates, r)
+				}
 			} else if errors.Is(err, ErrNoPermission) {
-				return Root{}, err
+				return nil, err
 			}
 		}
 	}
 	if len(candidates) == 0 {
-		return Root{}, fmt.Errorf("%w: 未找到微信 3.8.x 账号数据", ErrNoData)
+		// 只有没有任何 3.8.x 账号时，才把 4.x 目录当作错误报告。
+		if has4x(home) {
+			return nil, fmt.Errorf("%w: 检测到微信 4.x 的 xwechat_files 目录", ErrUnsupported)
+		}
+		return nil, fmt.Errorf("%w: 未找到微信 3.8.x 账号数据", ErrNoData)
 	}
-	// 取最近修改的账号目录（最近活跃）。
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return dirModTime(candidates[i].AccountDir) > dirModTime(candidates[j].AccountDir)
+		ti, tj := dirModTime(candidates[i].AccountDir), dirModTime(candidates[j].AccountDir)
+		if ti != tj {
+			return ti > tj
+		}
+		return candidates[i].AccountDir < candidates[j].AccountDir
 	})
-	return candidates[0], nil
+	return candidates, nil
+}
+
+func has4x(home string) bool {
+	for _, p := range []string{
+		filepath.Join(home, "Documents", "xwechat_files"),
+		filepath.Join(home, "Library", "Containers", "com.tencent.xinWeChat", "Data", "Documents", "xwechat_files"),
+	} {
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func dirModTime(p string) int64 {

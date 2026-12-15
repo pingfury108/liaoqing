@@ -34,7 +34,7 @@ func setup(t *testing.T) (*Manager, wx.Root, *index.Snapshot) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := New(filepath.Join(t.TempDir(), "quarantine"), root, func() bool { return false })
+	m := New(filepath.Join(t.TempDir(), "quarantine"), func() bool { return false })
 	return m, root, snap
 }
 
@@ -52,7 +52,7 @@ func filesOf(t *testing.T, snap *index.Snapshot, session string) []index.File {
 func TestMoveRestorePreservesContentAndIdentity(t *testing.T) {
 	m, root, snap := setup(t)
 	files := filesOf(t, snap, "s1")
-	res, err := m.Move(context.Background(), files)
+	res, err := m.Move(context.Background(), root, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestMoveRestorePreservesContentAndIdentity(t *testing.T) {
 func TestPurgeDeletesFromQuarantine(t *testing.T) {
 	m, root, snap := setup(t)
 	files := filesOf(t, snap, "s1")
-	moved, err := m.Move(context.Background(), files)
+	moved, err := m.Move(context.Background(), root, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestPreflightBlocksStaleAndSymlink(t *testing.T) {
 	if err := os.WriteFile(target, []byte("changed-size"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := m.Move(context.Background(), files)
+	_, err := m.Move(context.Background(), root, files)
 	if err == nil {
 		t.Fatal("move should fail preflight")
 	}
@@ -150,20 +150,20 @@ func TestPreflightBlocksStaleAndSymlink(t *testing.T) {
 	if err := os.Symlink(out, filepath.Join(root2.MessageTemp, "s1", "File", "link.pdf")); err != nil {
 		t.Fatal(err)
 	}
-	m2 := New(filepath.Join(t.TempDir(), "q"), root2, nil)
+	m2 := New(filepath.Join(t.TempDir(), "q"), nil)
 	st, err := os.Lstat(filepath.Join(root2.MessageTemp, "s1", "File", "link.pdf"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := index.File{ID: index.FileID("s1", "File/link.pdf"), Session: "s1", Rel: "File/link.pdf", Name: "link.pdf", Size: st.Size(), ModTime: st.ModTime().UnixNano()}
-	_, err = m2.Move(context.Background(), []index.File{f})
+	_, err = m2.Move(context.Background(), root2, []index.File{f})
 	if err == nil {
 		t.Fatal("symlink should be rejected")
 	}
 }
 
 func TestPathEscapeAndWhitelist(t *testing.T) {
-	m, _, _ := setup(t)
+	m, root, _ := setup(t)
 	cases := []index.File{
 		{ID: "x", Session: "s1", Rel: "Video/../../etc/passwd", Name: "passwd"},
 		{ID: "y", Session: "../s2", Rel: "Video/a.mp4", Name: "a.mp4"},
@@ -172,7 +172,7 @@ func TestPathEscapeAndWhitelist(t *testing.T) {
 		{ID: "v", Session: "s1", Rel: "Authorization/key.dat", Name: "key.dat"},
 	}
 	for _, f := range cases {
-		_, err := m.Move(context.Background(), []index.File{f})
+		_, err := m.Move(context.Background(), root, []index.File{f})
 		if err == nil {
 			t.Errorf("move(%+v) should fail", f)
 		}
@@ -180,14 +180,14 @@ func TestPathEscapeAndWhitelist(t *testing.T) {
 }
 
 func TestWeChatRunningBlocksMoveAndRestore(t *testing.T) {
-	m, _, snap := setup(t)
+	m, root, snap := setup(t)
 	files := filesOf(t, snap, "s1")
-	moved, err := m.Move(context.Background(), files)
+	moved, err := m.Move(context.Background(), root, files)
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.Running = func() bool { return true }
-	if _, err := m.Move(context.Background(), files); !errors.Is(err, ErrWeChatRunning) {
+	if _, err := m.Move(context.Background(), root, files); !errors.Is(err, ErrWeChatRunning) {
 		t.Errorf("move err = %v, want ErrWeChatRunning", err)
 	}
 	if _, err := m.Restore(context.Background(), moved.Batch.ID, nil); !errors.Is(err, ErrWeChatRunning) {
@@ -202,7 +202,7 @@ func TestWeChatRunningBlocksMoveAndRestore(t *testing.T) {
 func TestRestoreConflictKeepsQuarantine(t *testing.T) {
 	m, root, snap := setup(t)
 	files := filesOf(t, snap, "s1")
-	moved, err := m.Move(context.Background(), files)
+	moved, err := m.Move(context.Background(), root, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestCrashRecovery(t *testing.T) {
 	}
 	it1 := Item{ID: files[0].ID, Session: files[0].Session, Category: files[0].Category, Dir: files[0].Dir, Rel: files[0].Rel, Name: files[0].Name, Size: files[0].Size, ModTime: files[0].ModTime, Dev: files[0].Dev, Ino: files[0].Ino, Nlink: files[0].Nlink, State: StatePending}
 	it2 := Item{ID: files[1].ID, Session: files[1].Session, Category: files[1].Category, Dir: files[1].Dir, Rel: files[1].Rel, Name: files[1].Name, Size: files[1].Size, ModTime: files[1].ModTime, Dev: files[1].Dev, Ino: files[1].Ino, Nlink: files[1].Nlink, State: StatePending}
-	man := &Manifest{Version: ManifestVersion, BatchID: id, State: "preparing", Items: []Item{it1, it2}}
+	man := &Manifest{Version: ManifestVersion, BatchID: id, Account: accountRefOf(root), State: "preparing", Items: []Item{it1, it2}}
 	if err := writeManifest(m.manifestPath(id), man); err != nil {
 		t.Fatal(err)
 	}

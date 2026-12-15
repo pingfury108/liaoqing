@@ -15,6 +15,7 @@ func (a *App) cleanupDialog() {
 		panel.Label("移入隔离区确认")
 		ui.Column().Style(s.Of(s.Direction(s.Vertical), s.Gap(10), s.Width(500))).Children(func() {
 			ui.Text("移入隔离区？").Style(s.Of(s.FontSize(16), s.FontWeight(s.Bold)))
+			ui.Text("账号 " + shortID(a.Root.AccountHash)).Style(TinyMuted)
 			ui.Dynamic(func() {
 				cv := a.Cleanup.Get()
 				if cv == nil || len(cv.Files) == 0 {
@@ -159,18 +160,44 @@ func (a *App) quarantinePage() {
 				ui.Text("微信正在运行：退出微信后才能还原文件到微信目录。").Style(s.Of(s.FontSize(12), s.TextColor(colWarn)))
 			})
 		})
+		ui.Show(func() bool { return len(a.accountList()) > 1 }, func() {
+			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Padding(0, 20, 10, 20), s.Wrap(true))).Children(func() {
+				filterBtn := func(label, key string) {
+					base := s.Of(s.FontSize(11.5), s.Padding(3, 10), s.Radius(7))
+					ui.Button(label).Style(base, s.When(func() bool { return a.QFilter.Get() == key }, s.Of(
+						s.Background(colRowSel), s.TextColor(s.Palette.Accent), s.FontWeight(s.Semibold),
+					))).OnClick(func() { a.QFilter.Set(key) })
+				}
+				filterBtn("全部账号", "")
+				for _, m := range a.accountList() {
+					filterBtn(shortID(m.Root.AccountHash), m.Root.AccountHash)
+				}
+			})
+		})
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.Of(s.Direction(s.Vertical), s.Width(s.Fill), s.Padding(0, 20, 12, 20), s.Gap(12))).Children(func() {
 				ui.Dynamic(func() {
 					bs := a.Batches.Get()
-					if len(bs) == 0 {
+					filter := a.QFilter.Get()
+					shown := make([]quarantine.Batch, 0, len(bs))
+					for _, b := range bs {
+						if filter == "" || b.AccountHash == filter {
+							shown = append(shown, b)
+						}
+					}
+					if len(shown) == 0 {
 						ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(54, 0), s.Align(s.Center), s.Gap(6))).Children(func() {
-							ui.Text("隔离区是空的").Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold)))
-							ui.Text("清理的文件会先移到这里，可以还原，也可以永久删除。").Style(mutedStyle)
+							if len(bs) == 0 {
+								ui.Text("隔离区是空的").Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold)))
+								ui.Text("清理的文件会先移到这里，可以还原，也可以永久删除。").Style(mutedStyle)
+							} else {
+								ui.Text("这个账号下没有隔离批次").Style(s.Of(s.FontSize(14), s.FontWeight(s.Semibold)))
+								ui.Text("切换到「全部账号」查看其它账号的隔离文件。").Style(mutedStyle)
+							}
 						})
 						return
 					}
-					for _, b := range bs {
+					for _, b := range shown {
 						a.batchCard(b)
 					}
 				})
@@ -188,7 +215,11 @@ func (a *App) batchCard(b quarantine.Batch) {
 		ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(10, 12))).Children(func() {
 			ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))).Children(func() {
 				ui.Text(b.ID).Style(s.Of(s.Font("monospace"), s.FontSize(12.5), s.FontWeight(s.Semibold)))
-				ui.Text(fmt.Sprintf("%s · %d 项 · %s · 可还原", b.CreatedAt.Local().Format("2006-01-02 15:04"), len(b.Items), formatBytes(b.Bytes))).Style(TinyMuted)
+				acct := "账号未知"
+				if b.AccountHash != "" {
+					acct = "账号 " + shortID(b.AccountHash)
+				}
+				ui.Text(fmt.Sprintf("%s · %s · %d 项 · %s · 可还原", b.CreatedAt.Local().Format("2006-01-02 15:04"), acct, len(b.Items), formatBytes(b.Bytes))).Style(TinyMuted)
 			})
 			ui.Button("还原此批").Disabled(func() bool { return a.WeChatRunning.Get() || a.Busy.Get() }).OnClick(func() { a.restoreBatch(b.ID) })
 			ui.Button("永久删除…").Disabled(func() bool { return a.Busy.Get() }).OnClick(func() { a.openPurge(b.ID) })

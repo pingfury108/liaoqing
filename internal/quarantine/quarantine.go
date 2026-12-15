@@ -61,23 +61,56 @@ type Item struct {
 	Reason   string      `json:"reason,omitempty"`
 }
 
+// AccountRef 记录批次归属的微信账号，还原时据此定位原账号目录。
+type AccountRef struct {
+	Hash        string `json:"hash"`
+	AccountDir  string `json:"accountDir"`
+	MessageTemp string `json:"messageTemp"`
+}
+
+func accountRefOf(root wx.Root) AccountRef {
+	hash := root.AccountHash
+	if hash == "" {
+		hash = filepath.Base(root.AccountDir)
+	}
+	return AccountRef{Hash: hash, AccountDir: root.AccountDir, MessageTemp: root.MessageTemp}
+}
+
+func (r AccountRef) root() (wx.Root, error) {
+	if r.AccountDir == "" {
+		return wx.Root{}, fmt.Errorf("%w: 批次缺少账号目录", ErrInvalidItem)
+	}
+	mt := r.MessageTemp
+	if mt == "" {
+		mt = filepath.Join(r.AccountDir, "Message", "MessageTemp")
+	}
+	hash := r.Hash
+	if hash == "" {
+		hash = filepath.Base(r.AccountDir)
+	}
+	return wx.Root{AccountDir: r.AccountDir, MessageTemp: mt, AccountHash: hash}, nil
+}
+
 // Manifest 是一个批次的状态。
 type Manifest struct {
-	Version   int       `json:"version"`
-	BatchID   string    `json:"batchId"`
-	CreatedAt time.Time `json:"createdAt"`
-	State     string    `json:"state"` // preparing / sealed
-	Items     []Item    `json:"items"`
+	Version   int        `json:"version"`
+	BatchID   string     `json:"batchId"`
+	CreatedAt time.Time  `json:"createdAt"`
+	Account   AccountRef `json:"account"`
+	State     string     `json:"state"` // preparing / sealed
+	Items     []Item     `json:"items"`
 }
 
 // Batch 是隔离区页展示的一个批次。
 type Batch struct {
-	ID        string
-	CreatedAt time.Time
-	State     string
-	Items     []Item // 仅包含仍在隔离区中的条目（state=moved）
-	Bytes     int64
-	Pending   int // preparing 或 conflict 等需要展示原因的条目数
+	ID          string
+	CreatedAt   time.Time
+	AccountHash string
+	AccountDir  string
+	State       string
+	Items       []Item // 仅包含仍在隔离区中的条目（state=moved）
+	Bytes       int64
+	Pending     int // preparing 或 conflict 等需要展示原因的条目数
 }
 
 // Failure 是单条文件操作失败的原因。
@@ -100,17 +133,16 @@ type BatchResult struct {
 	Result Result
 }
 
-// Manager 管理一个隔离区目录与对应的微信数据根。
+// Manager 管理一个隔离区目录；每个批次自带归属账号，可服务多个微信账号。
 type Manager struct {
 	Dir     string
-	Root    wx.Root
 	Running func() bool
 	Now     func() time.Time
 }
 
 // New 创建 Manager；running 为 nil 时视为微信未运行。
-func New(dir string, root wx.Root, running func() bool) *Manager {
-	return &Manager{Dir: dir, Root: root, Running: running, Now: time.Now}
+func New(dir string, running func() bool) *Manager {
+	return &Manager{Dir: dir, Running: running, Now: time.Now}
 }
 
 // DefaultDir 返回默认隔离区：~/Library/Application Support/LiaoQing/quarantine。
@@ -150,12 +182,12 @@ func validSession(session string) error {
 	return nil
 }
 
-func (m *Manager) srcPath(session, rel string) (string, error) {
+func (m *Manager) srcPath(root wx.Root, session, rel string) (string, error) {
 	if err := validSession(session); err != nil {
 		return "", err
 	}
 	combined := session + "/" + filepath.ToSlash(rel)
-	return wx.Fence(m.Root.MessageTemp, combined)
+	return wx.Fence(root.MessageTemp, combined)
 }
 
 func (m *Manager) dstPath(batchID, session, rel string) (string, error) {
@@ -184,17 +216,21 @@ func sameVolume(a, b string) (bool, error) {
 }
 
 // Preflight 校验全局前置条件与每个文件的身份；不修改磁盘。
-func (m *Manager) Preflight(files []index.File) ([]Failure, error) {
+// files 必须属于 root 对应的账号。
+func (m *Manager) Preflight(root wx.Root, files []index.File) ([]Failure, error) {
 	if m.wechatRunning() {
 		return nil, ErrWeChatRunning
 	}
 	if len(files) == 0 {
 		return nil, ErrNoSelection
 	}
+	if root.MessageTemp == "" {
+		return nil, fmt.Errorf("%w: 缺少微信数据目录", ErrInvalidItem)
+	}
 	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
 		return nil, err
 	}
-	ok, err := sameVolume(m.Root.MessageTemp, m.Dir)
+	ok, err := sameVolume(root.MessageTemp, m.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +239,7 @@ func (m *Manager) Preflight(files []index.File) ([]Failure, error) {
 	}
 	var fails []Failure
 	for _, f := range files {
-		if err := m.checkFile(f, true); err != nil {
+		if err := m.checkFile(root, f, true); err != nil {
 			fails = append(fails, Failure{ID: f.ID, Name: f.Name, Reason: err.Error()})
 		}
 	}
@@ -211,7 +247,7 @@ func (m *Manager) Preflight(files []index.File) ([]Failure, error) {
 }
 
 // checkFile 校验路径围栏、符号链接、白名单与身份（ino/size/mtime）。
-func (m *Manager) checkFile(f index.File, requireStat bool) error {
+func (m *Manager) checkFile(root wx.Root, f index.File, requireStat bool) error {
 	if f.Session == "" || f.Rel == "" {
 		return fmt.Errorf("%w: 缺少会话或相对路径", ErrInvalidItem)
 	}
@@ -221,11 +257,11 @@ func (m *Manager) checkFile(f index.File, requireStat bool) error {
 	case "Contact", "Session", "Group", "Account", "Authorization", "KeyValue", "MMappedKV":
 		return fmt.Errorf("%w: %s 不属于附件白名单", ErrInvalidItem, first)
 	}
-	src, err := m.srcPath(f.Session, f.Rel)
+	src, err := m.srcPath(root, f.Session, f.Rel)
 	if err != nil {
 		return err
 	}
-	target, err := wx.CheckNoSymlink(m.Root.MessageTemp, f.Session+"/"+filepath.ToSlash(f.Rel))
+	target, err := wx.CheckNoSymlink(root.MessageTemp, f.Session+"/"+filepath.ToSlash(f.Rel))
 	if err != nil {
 		if os.IsNotExist(err) {
 			if requireStat {
@@ -351,6 +387,7 @@ func (m *Manager) recoverBatch(batchDir string) (*Manifest, []Failure, error) {
 	}
 	var problems []Failure
 	active := 0
+	root, rootErr := man.Account.root()
 	for i := range man.Items {
 		it := &man.Items[i]
 		if it.State != StatePending {
@@ -359,7 +396,13 @@ func (m *Manager) recoverBatch(batchDir string) (*Manifest, []Failure, error) {
 			}
 			continue
 		}
-		src, srcErr := m.srcPath(it.Session, it.Rel)
+		if rootErr != nil {
+			it.State = StateFailed
+			it.Reason = rootErr.Error()
+			problems = append(problems, Failure{ID: it.ID, Name: it.Name, Reason: it.Reason})
+			continue
+		}
+		src, srcErr := m.srcPath(root, it.Session, it.Rel)
 		dst, dstErr := m.dstPath(id, it.Session, it.Rel)
 		if srcErr != nil || dstErr != nil {
 			it.State = StateFailed
@@ -429,10 +472,10 @@ func (m *Manager) Recover() ([]Failure, error) {
 	return problems, nil
 }
 
-// Move 把选中的文件移入隔离区并返回批次结果。
-func (m *Manager) Move(ctx context.Context, files []index.File) (BatchResult, error) {
+// Move 把 root 账号下选中的文件移入隔离区并返回批次结果。
+func (m *Manager) Move(ctx context.Context, root wx.Root, files []index.File) (BatchResult, error) {
 	var out BatchResult
-	fails, err := m.Preflight(files)
+	fails, err := m.Preflight(root, files)
 	if err != nil {
 		return out, err
 	}
@@ -451,7 +494,7 @@ func (m *Manager) Move(ctx context.Context, files []index.File) (BatchResult, er
 	if err := os.MkdirAll(m.dataDir(id), 0o700); err != nil {
 		return out, err
 	}
-	man := &Manifest{Version: ManifestVersion, BatchID: id, CreatedAt: now, State: "preparing"}
+	man := &Manifest{Version: ManifestVersion, BatchID: id, CreatedAt: now, Account: accountRefOf(root), State: "preparing"}
 	man.Items = make([]Item, 0, len(files))
 	intentIDs := make([]string, 0, len(files))
 	for _, f := range files {
@@ -479,7 +522,7 @@ func (m *Manager) Move(ctx context.Context, files []index.File) (BatchResult, er
 			out.Result.Failed = append(out.Result.Failed, Failure{ID: it.ID, Name: it.Name, Reason: "操作已取消"})
 			continue
 		}
-		src, err := m.srcPath(it.Session, it.Rel)
+		src, err := m.srcPath(root, it.Session, it.Rel)
 		if err != nil {
 			it.State = StateFailed
 			it.Reason = err.Error()
@@ -527,7 +570,7 @@ func (m *Manager) Move(ctx context.Context, files []index.File) (BatchResult, er
 }
 
 func batchFromManifest(man *Manifest) Batch {
-	b := Batch{ID: man.BatchID, CreatedAt: man.CreatedAt, State: man.State}
+	b := Batch{ID: man.BatchID, CreatedAt: man.CreatedAt, AccountHash: man.Account.Hash, AccountDir: man.Account.AccountDir, State: man.State}
 	for _, it := range man.Items {
 		if it.State == StateMoved {
 			b.Items = append(b.Items, it)
@@ -608,6 +651,10 @@ func (m *Manager) Restore(ctx context.Context, batchID string, ids []string) (Re
 	if len(pick) == 0 {
 		return res, nil
 	}
+	root, err := man.Account.root()
+	if err != nil {
+		return res, err
+	}
 	// 先检查原父目录不经过符号链接
 	for i := range man.Items {
 		if !pick[i] {
@@ -623,7 +670,7 @@ func (m *Manager) Restore(ctx context.Context, batchID string, ids []string) (Re
 			res.Failed = append(res.Failed, Failure{ID: it.ID, Name: it.Name, Reason: err.Error()})
 			continue
 		}
-		src, err := m.srcPath(it.Session, it.Rel)
+		src, err := m.srcPath(root, it.Session, it.Rel)
 		if err != nil {
 			res.Failed = append(res.Failed, Failure{ID: it.ID, Name: it.Name, Reason: err.Error()})
 			continue
@@ -643,7 +690,7 @@ func (m *Manager) Restore(ctx context.Context, batchID string, ids []string) (Re
 			continue
 		}
 		// 校验原路径的父目录链无符号链接（最后一级 src 允许不存在）
-		if err := checkRestoreParents(m.Root.MessageTemp, it.Session, it.Rel); err != nil {
+		if err := checkRestoreParents(root.MessageTemp, it.Session, it.Rel); err != nil {
 			res.Failed = append(res.Failed, Failure{ID: it.ID, Name: it.Name, Reason: err.Error()})
 			continue
 		}

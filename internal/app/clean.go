@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/pingfury108/liaoqing/internal/index"
 	"github.com/pingfury108/liaoqing/internal/quarantine"
@@ -19,7 +20,7 @@ func (a *App) initQuarantine(dir string) {
 		}
 		dir = d
 	}
-	a.Q = quarantine.New(dir, a.Root, func() bool {
+	a.Q = quarantine.New(dir, func() bool {
 		return a.checkRunning != nil && a.checkRunning()
 	})
 }
@@ -112,17 +113,22 @@ func (a *App) confirmCleanup() {
 		a.showResult("无法清理", []string{"微信正在运行。请先退出微信再清理，避免文件被同时写入。"})
 		return
 	}
+	m := a.cur
+	if m == nil {
+		return
+	}
 	files := cv.Files
+	root := m.Root
 	a.CleanupOpen.Set(false)
 	a.Busy.Set(true)
 	runOp(a, func() (quarantine.BatchResult, error) {
-		return a.Q.Move(context.Background(), files)
+		return a.Q.Move(context.Background(), root, files)
 	}, func(res quarantine.BatchResult, err error) {
-		a.finishMove(res, err)
+		a.finishMove(m, res, err)
 	})
 }
 
-func (a *App) finishMove(res quarantine.BatchResult, err error) {
+func (a *App) finishMove(m *AccountModel, res quarantine.BatchResult, err error) {
 	if err != nil {
 		if errors.Is(err, quarantine.ErrWeChatRunning) {
 			a.WeChatRunning.Set(true)
@@ -138,13 +144,16 @@ func (a *App) finishMove(res quarantine.BatchResult, err error) {
 		ids := map[string]bool{}
 		for _, id := range res.Result.Succeeded {
 			ids[id] = true
-			delete(a.sel, id)
-			delete(a.rowSigs, id)
+			delete(m.Sel, id)
+			delete(m.RowSigs, id)
 		}
-		if snap := a.Snap.Peek(); snap != nil {
-			a.Snap.Set(snap.RemoveFiles(ids))
+		if m.Snap != nil {
+			m.Snap = m.Snap.RemoveFiles(ids)
 		}
-		a.refreshSel()
+		if a.cur == m {
+			a.Snap.Set(m.Snap)
+			a.refreshSel()
+		}
 	}
 	a.loadBatches()
 	if len(res.Result.Failed) > 0 {
@@ -166,15 +175,19 @@ func (a *App) restoreBatch(batchID string) {
 		a.showResult("无法还原", []string{"微信正在运行。请先退出微信再还原，避免文件被同时写入。"})
 		return
 	}
+	var target *AccountModel
+	if b := a.batchByID(batchID); b != nil {
+		target = a.modelByDir(b.AccountDir)
+	}
 	a.Busy.Set(true)
 	runOp(a, func() (quarantine.Result, error) {
 		return a.Q.Restore(context.Background(), batchID, nil)
 	}, func(res quarantine.Result, err error) {
-		a.finishRestore(res, err)
+		a.finishRestore(target, res, err)
 	})
 }
 
-func (a *App) finishRestore(res quarantine.Result, err error) {
+func (a *App) finishRestore(target *AccountModel, res quarantine.Result, err error) {
 	if err != nil {
 		if errors.Is(err, quarantine.ErrWeChatRunning) {
 			a.WeChatRunning.Set(true)
@@ -183,13 +196,27 @@ func (a *App) finishRestore(res quarantine.Result, err error) {
 		a.showResult("无法还原", []string{err.Error()})
 		return
 	}
-	if len(res.Items) > 0 {
+	if len(res.Items) > 0 && target != nil {
 		added := make([]index.File, 0, len(res.Items))
 		for _, it := range res.Items {
 			added = append(added, itemToFile(it))
 		}
-		if snap := a.Snap.Peek(); snap != nil {
-			a.Snap.Set(snap.AddFiles(added))
+		if target.Snap != nil {
+			target.Snap = target.Snap.AddFiles(added)
+		} else {
+			target.Snap = index.Rebuild(target.Root, added, nil, time.Now(), nil)
+		}
+		if target.Status != int(StatusReady) {
+			target.Status = int(StatusReady)
+		}
+		if target.Session == "" && len(target.Snap.Sessions) > 0 {
+			target.Session = target.Snap.Sessions[0].Session
+		}
+		if a.cur == target {
+			a.Snap.Set(target.Snap)
+			a.Status.Set(target.Status)
+			a.Session.Set(target.Session)
+			a.refreshSel()
 		}
 	}
 	a.loadBatches()

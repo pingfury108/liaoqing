@@ -97,6 +97,13 @@ var (
 	hintStyle  = s.Of(s.FontSize(11.5), s.TextColor(colWarn), s.SingleLine(true))
 )
 
+const (
+	colBadgesW = float32(132)
+	colSizeW   = float32(76)
+	colTimeW   = float32(104)
+	colOpenW   = float32(48)
+)
+
 func rightCell(w float32) s.Attr {
 	return s.Of(s.Direction(s.Horizontal), s.Width(w), s.Justify(s.End), s.MinWidth(0))
 }
@@ -114,10 +121,10 @@ func badgeStyle(bg, fg s.Color) s.Attr {
 func (a *App) View() {
 	c := ui.Current()
 	a.ctx = c
-	if a.AutoStart && !a.started {
+	if !a.started {
 		a.started = true
+		// 启动只核对隔离区记录，不自动扫描微信数据。
 		c.After(10*time.Millisecond, func() { a.startupQuarantine() })
-		c.After(30*time.Millisecond, func() { a.startScan() })
 	}
 	ui.Column().Style(rootStyle).Children(func() {
 		a.titlebar()
@@ -132,17 +139,112 @@ func (a *App) titlebar() {
 		ui.Text("聊轻").Style(appNameStyle)
 		ui.Text("让聊天变轻").Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted)))
 		ui.Spacer()
-		ui.Show(func() bool { return a.Root.AccountHash != "" }, func() {
-			ui.Text(func() string { return shortID(a.Root.AccountHash) }).Style(s.Of(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.TextMuted)))
-		})
+		a.accountSelector()
 		ui.Button(func() string {
 			if n := len(a.Batches.Get()); n > 0 {
 				return fmt.Sprintf("隔离区 · %d", n)
 			}
 			return "隔离区"
 		}).Label("隔离区").OnClick(func() { a.Page.Set(1) })
-		ui.Button("重扫").Label("重新扫描").Disabled(func() bool { return a.Status.Get() == int(StatusScanning) }).OnClick(func() { a.startScan() })
+		ui.Button(func() string {
+			switch Status(a.Status.Get()) {
+			case StatusIdle:
+				return "扫描"
+			case StatusScanning:
+				return "扫描中"
+			default:
+				return "重扫"
+			}
+		}).Label("扫描").Disabled(func() bool { return a.Status.Get() == int(StatusScanning) }).OnClick(func() { a.startScan() })
 	})
+}
+
+// currentAccountHash 读取当前账号 hash（在绑定中调用会跟踪 Current 信号）。
+func (a *App) currentAccountHash() string {
+	m := a.modelByDir(a.Current.Get())
+	if m == nil {
+		return ""
+	}
+	return m.Root.AccountHash
+}
+
+// accountSelector 顶栏账号切换器：单账号也可点开查看状态/重新扫描。
+func (a *App) accountSelector() {
+	anchor := ui.Button(func() string {
+		m := a.modelByDir(a.Current.Get())
+		if m == nil {
+			return "账号 ▾"
+		}
+		return shortID(m.Root.AccountHash) + " ▾"
+	}).Label("切换账号").Tooltip("切换微信账号")
+	anchor.OnClick(func() { a.AccountMenuOpen.Set(!a.AccountMenuOpen.Peek()) })
+
+	ui.Popover(anchor, a.AccountMenuOpen, func(panel ui.Element) {
+		panel.Label("账号列表")
+		panel.Style(s.Of(s.Width(310), s.Padding(6), s.Radius(10)))
+		ui.Column().Style(s.Of(s.Direction(s.Vertical), s.Gap(2))).Children(func() {
+			for _, m := range a.accountList() {
+				m := m
+				cur := a.cur == m
+				row := s.Of(
+					s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
+					s.Padding(8), s.Radius(8),
+					s.Hover(s.Background(s.Palette.SurfaceHover)),
+				)
+				ui.Row().Style(row, s.When(cur, s.Of(s.Background(colRowSel)))).
+					Label("账号 " + shortID(m.Root.AccountHash)).
+					OnClick(func() { a.switchAccount(m.Root.AccountDir) }).
+					Children(func() {
+						ui.Avatar(shortID(m.Root.AccountHash), nil).Style(s.Of(s.Width(30), s.Height(30)))
+						ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))).Children(func() {
+							ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6))).Children(func() {
+								ui.Text(shortID(m.Root.AccountHash)).Style(monoIDStyle)
+								if cur {
+									ui.Text("当前").Style(badgeStyle(colBadgeBlueBG, colBadgeBlueFG))
+								}
+							})
+							ui.Text(accountSummary(m)).Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)))
+						})
+					})
+			}
+			ui.Box().Style(s.Of(s.Height(1), s.Background(s.Palette.Border), s.Margin(4, 0)))
+			ui.Button(func() string {
+				if a.Status.Get() == int(StatusIdle) {
+					return "扫描当前账号"
+				}
+				return "重新扫描当前账号"
+			}).Style(s.Of(s.Width(s.Fill), s.Justify(s.Start))).OnClick(func() {
+				a.AccountMenuOpen.Set(false)
+				a.startScan()
+			})
+		})
+	})
+}
+
+func accountSummary(m *AccountModel) string {
+	if m.scanning || Status(m.Status) == StatusScanning {
+		if m.Prog.SessionsTotal > 0 {
+			return fmt.Sprintf("扫描中… %d / %d 个会话", m.Prog.SessionsDone, m.Prog.SessionsTotal)
+		}
+		return "扫描中…"
+	}
+	if m.Snap != nil {
+		return fmt.Sprintf("%s · %d 个会话", formatBytes(m.Snap.LogicalBytes), len(m.Snap.Sessions))
+	}
+	switch Status(m.Status) {
+	case StatusNoPermission:
+		return "无权读取"
+	case StatusUnsupported:
+		return "不支持的版本"
+	case StatusNoData:
+		return "未找到数据"
+	case StatusError:
+		return "扫描失败"
+	case StatusReady:
+		return "没有附件"
+	default:
+		return "未扫描"
+	}
 }
 
 // ---------- 侧栏 ----------
@@ -169,7 +271,7 @@ func (a *App) sidebar() {
 					case StatusNoData:
 						return "未找到数据"
 					default:
-						return "尚未完成扫描"
+						return "尚未扫描 · 点击开始扫描"
 					}
 				}
 				return fmt.Sprintf("去重后 %s · %d 个会话", formatBytes(snap.DedupBytes), len(snap.Sessions))
@@ -228,14 +330,11 @@ func (a *App) sessionRow(st index.SessionStats) {
 	ui.Row().Style(rowBase).OnClick(func() {
 		a.Session.Set(st.Session)
 		a.Page.Set(0)
-	}).Children(func() {
-		if sig := a.avatarSignal(st); sig != nil {
-			ui.Dynamic(func() {
-				ui.Avatar(shortID(st.Session), sig.Get()).Style(s.Of(s.Width(32), s.Height(32)))
-			})
-		} else {
-			ui.Avatar(shortID(st.Session), nil).Style(s.Of(s.Width(32), s.Height(32)))
+		if a.ViewMode.Peek() == 1 {
+			a.TreemapScope.Set(1)
 		}
+	}).Children(func() {
+		a.sessionAvatarView(st, 32)
 		ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))).Children(func() {
 			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8))).Children(func() {
 				ui.Text(shortID(st.Session)).Style(monoIDStyle)
@@ -315,8 +414,15 @@ func (a *App) main() {
 					[]pageBtn{{"重试", func() { a.startScan() }}},
 					nil)
 			default:
-				a.statePage("扫描已取消", "点击重新扫描开始只读盘点。",
-					[]pageBtn{{"重新扫描", func() { a.startScan() }}},
+				a.statePage("开始体检",
+					func() string {
+						hash := a.currentAccountHash()
+						if hash == "" {
+							return "点击开始扫描，只读统计微信附件的存储占用。"
+						}
+						return fmt.Sprintf("已找到 %d 个微信账号，当前为 %s。扫描只读取附件元数据、不读取消息内容，也不会写入微信目录。", len(a.accountList()), shortID(hash))
+					},
+					[]pageBtn{{"开始扫描", func() { a.startScan() }}},
 					nil)
 			}
 		})
@@ -392,9 +498,49 @@ func (a *App) mainReady() {
 			a.quarantinePage()
 			return
 		}
-		ui.DynamicOn(a.Session.Get, func(sid string) {
-			a.sessionDetail(sid)
+		a.viewbar()
+		ui.DynamicOn(a.ViewMode.Get, func(mode int) {
+			if mode == 1 {
+				ui.DynamicOn(a.TreemapScope.Get, func(scope int) {
+					if scope == 1 {
+						a.fileTreemapView()
+					} else {
+						a.sessionTreemapView()
+					}
+				})
+				return
+			}
+			ui.DynamicOn(a.Session.Get, func(sid string) {
+				a.sessionDetail(sid)
+			})
 		})
+	})
+}
+
+// viewbar 是会话详情/方块视图上方的切换栏。
+func (a *App) viewbar() {
+	ui.Row().Style(s.Of(
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
+		s.Height(38), s.Padding(0, 20),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+	)).Children(func() {
+		ui.Dynamic(func() {
+			if a.ViewMode.Get() == 0 {
+				ui.Text("会话附件").Style(TinyMuted)
+				return
+			}
+			if a.TreemapScope.Get() == 1 {
+				ui.Button("← 返回所有会话").Label("返回所有会话").
+					Style(s.Of(s.FontSize(11.5), s.Padding(2, 8), s.Height(24))).
+					OnClick(func() { a.TreemapScope.Set(0) })
+				ui.Text(func() string { return "会话 " + shortID(a.Session.Get()) + " · 按文件大小" }).Style(TinyMuted)
+				return
+			}
+			ui.Text("全部会话 · 按占用大小").Style(TinyMuted)
+		})
+		ui.Spacer()
+		ui.Text("视图").Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted)))
+		ui.Segmented(a.ViewMode, "列表", "方块").Label("视图切换")
 	})
 }
 
@@ -488,13 +634,16 @@ func (a *App) sessionDetail(sid string) {
 	// 文件表头
 	ui.Row().Style(headRowStyle).Children(func() {
 		ui.Box().Style(s.Of(s.Width(22)))
-		ui.Text("文件名").Style(s.Of(headCell, s.Grow(1)))
-		ui.Text("标签").Style(s.Of(headCell, s.Width(142)))
-		ui.Box().Style(rightCell(82)).Children(func() {
+		ui.Text("文件名").Style(s.Of(headCell, s.Grow(1), s.MinWidth(0), s.SingleLine(true)))
+		ui.Text("标签").Style(s.Of(headCell, s.Width(colBadgesW)))
+		ui.Box().Style(rightCell(colSizeW)).Children(func() {
 			ui.Text("大小").Style(headCell)
 		})
-		ui.Box().Style(rightCell(112)).Children(func() {
+		ui.Box().Style(rightCell(colTimeW)).Children(func() {
 			ui.Text("修改时间").Style(headCell)
+		})
+		ui.Box().Style(rightCell(colOpenW)).Children(func() {
+			ui.Text("预览").Style(headCell)
 		})
 	})
 
@@ -562,7 +711,7 @@ func (a *App) fileRow(f index.File) {
 			ui.Text(f.Name).Style(fileName).OnClick(func() { a.toggleFile(f.ID) })
 			ui.Text(shortID(f.Session) + "/" + f.Dir + "/").Style(filePath)
 		})
-		ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Width(142))).Children(func() {
+		ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Width(colBadgesW))).Children(func() {
 			if f.Flags&wx.FlagRawVideo != 0 {
 				ui.Text("原始视频").Style(badgeStyle(colBadgeBlueBG, colBadgeBlueFG))
 			}
@@ -585,11 +734,16 @@ func (a *App) fileRow(f index.File) {
 				}
 			}
 		})
-		ui.Box().Style(rightCell(82)).Children(func() {
+		ui.Box().Style(rightCell(colSizeW)).Children(func() {
 			ui.Text(formatBytes(f.Size)).Style(cellSize)
 		})
-		ui.Box().Style(rightCell(112)).Children(func() {
+		ui.Box().Style(rightCell(colTimeW)).Children(func() {
 			ui.Text(formatTime(f.ModTime)).Style(cellTime)
+		})
+		ui.Box().Style(rightCell(colOpenW)).Children(func() {
+			ui.Button("预览").Label("预览 " + f.Name).Tooltip("用系统默认应用打开").
+				Style(s.Of(s.FontSize(11.5), s.Padding(2, 8), s.Height(24))).
+				OnClick(func() { a.openFile(f) })
 		})
 	})
 }

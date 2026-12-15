@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func mkAccount(t *testing.T, accountDir string) {
@@ -67,13 +68,23 @@ func TestDiscoverIn(t *testing.T) {
 		"Data", "Library", "Application Support", "com.tencent.xinWeChat")
 	acct := filepath.Join(base, "2.0b4.0.9", "aaaaaaaaaaaaaaaa")
 	mkAccount(t, acct)
+	acct2 := filepath.Join(base, "2.0b4.0.9", "bbbbbbbbbbbbbbbb")
+	mkAccount(t, acct2)
+	// acct2 更近修改，应排在前面
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(acct, old, old); err != nil {
+		t.Fatal(err)
+	}
 
-	r, err := discoverIn(home)
+	rs, err := discoverIn(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.AccountDir != acct {
-		t.Fatalf("account %q, want %q", r.AccountDir, acct)
+	if len(rs) != 2 {
+		t.Fatalf("accounts = %d, want 2", len(rs))
+	}
+	if rs[0].AccountDir != acct2 || rs[1].AccountDir != acct {
+		t.Fatalf("order = %q, %q; want acct2, acct", rs[0].AccountDir, rs[1].AccountDir)
 	}
 
 	// 只有 4.x 结构
