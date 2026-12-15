@@ -56,6 +56,14 @@ type AccountModel struct {
 	RowSigs map[string]*ui.Signal[bool]
 	Avatars map[string]*ui.Signal[*ui.Bitmap]
 
+	// 文件筛选
+	FilterCat  int
+	FilterSize int
+	FilterTime int
+	FilterName string
+	OnlyRaw    bool
+	OnlyThumb  bool
+
 	cancel   context.CancelFunc
 	gen      int
 	scanning bool
@@ -76,6 +84,19 @@ type App struct {
 	SidebarWidth *ui.Signal[float32]
 	Sel          *ui.Signal[*SelView]
 	IssuesOpen   *ui.Signal[bool]
+
+	// 文件筛选（当前账号）
+	FilterCat  *ui.Signal[int]
+	FilterSize *ui.Signal[int]
+	FilterTime *ui.Signal[int]
+	FilterName *ui.Signal[string]
+	OnlyRaw    *ui.Signal[bool]
+	OnlyThumb  *ui.Signal[bool]
+	FilterOpen *ui.Signal[bool]
+
+	// 会话别名
+	AliasOpen  *ui.Signal[bool]
+	AliasDraft *ui.Signal[string]
 
 	// 多账号
 	accounts        []*AccountModel
@@ -102,6 +123,12 @@ type App struct {
 
 	SyncOps bool // 测试用：同步执行清理操作
 
+	dataDir   string
+	cacheDir  string
+	aliasPath string
+	aliases   map[string]string
+	aliasSigs map[string]*ui.Signal[string]
+
 	sel          map[string]bool
 	rowSigs      map[string]*ui.Signal[bool]
 	avatars      map[string]*ui.Signal[*ui.Bitmap]
@@ -118,14 +145,28 @@ type CleanupView struct {
 	Sum   index.SelectionSummary
 }
 
+func defaultDataDir() string {
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		return "LiaoQing"
+	}
+	return filepath.Join(cfg, "LiaoQing")
+}
+
 // New 创建连接真实磁盘的应用；roots 为发现的所有账号（最近活跃在前）。
-// 启动时不会自动扫描，需由用户点击「开始扫描」。
+// 启动时不会自动扫描：有缓存则先展示上次结果，否则等待用户点击「开始扫描」。
 func New(roots []wx.Root) *App {
+	return newAppWithDataDir(roots, defaultDataDir())
+}
+
+// newAppWithDataDir 便于测试注入数据目录（隔离区/缓存/别名）。
+func newAppWithDataDir(roots []wx.Root, dataDir string) *App {
 	a := newAppBase()
 	a.checkRunning = wx.DefaultProcessChecker{}.WeChatRunning
-	a.initQuarantine("")
+	a.setupDataDirs(dataDir, "")
 	for _, r := range roots {
-		a.addAccount(r)
+		m := a.addAccount(r)
+		a.loadCacheFor(m)
 	}
 	if len(a.accounts) > 0 {
 		a.loadModel(a.accounts[0])
@@ -138,6 +179,15 @@ func New(roots []wx.Root) *App {
 func NewWithSnapshot(root wx.Root, snap *index.Snapshot, qdir ...string) *App {
 	a := newAppBase()
 	a.checkRunning = func() bool { return false }
+	dir := ""
+	dataDir := defaultDataDir()
+	if len(qdir) > 0 {
+		dir = qdir[0]
+		if dir != "" {
+			dataDir = filepath.Dir(filepath.Clean(dir))
+		}
+	}
+	a.setupDataDirs(dataDir, dir)
 	m := a.addAccount(root)
 	if snap != nil {
 		m.Snap = snap
@@ -146,14 +196,18 @@ func NewWithSnapshot(root wx.Root, snap *index.Snapshot, qdir ...string) *App {
 			m.Session = snap.Sessions[0].Session
 		}
 	}
-	dir := ""
-	if len(qdir) > 0 {
-		dir = qdir[0]
-	}
-	a.initQuarantine(dir)
 	a.loadModel(m)
 	a.loadBatches()
 	return a
+}
+
+// setupDataDirs 配置隔离区、缓存与别名的位置。
+func (a *App) setupDataDirs(dataDir, quarantineDir string) {
+	a.dataDir = dataDir
+	a.cacheDir = filepath.Join(dataDir, "cache")
+	a.aliasPath = filepath.Join(dataDir, "aliases.json")
+	a.initQuarantine(quarantineDir)
+	a.loadAliases()
 }
 
 func newAppBase() *App {
@@ -184,11 +238,45 @@ func newAppBase() *App {
 		ResultLines:     ui.NewSignalFunc([]string(nil), nil),
 		WeChatRunning:   ui.NewSignal(false),
 		Busy:            ui.NewSignal(false),
+		FilterCat:       ui.NewSignal(0),
+		FilterSize:      ui.NewSignal(0),
+		FilterTime:      ui.NewSignal(0),
+		FilterName:      ui.NewSignal(""),
+		OnlyRaw:         ui.NewSignal(false),
+		OnlyThumb:       ui.NewSignal(false),
+		FilterOpen:      ui.NewSignal(false),
+		AliasOpen:       ui.NewSignal(false),
+		AliasDraft:      ui.NewSignal(""),
+		aliases:         map[string]string{},
+		aliasSigs:       map[string]*ui.Signal[string]{},
 		sel:             map[string]bool{},
 		rowSigs:         map[string]*ui.Signal[bool]{},
 		avatars:         map[string]*ui.Signal[*ui.Bitmap]{},
 		openFn:          wx.OpenWithDefaultApp,
 	}
+}
+
+// loadCacheFor 启动时读取上次扫描缓存（不触发扫描）。
+func (a *App) loadCacheFor(m *AccountModel) {
+	if m == nil {
+		return
+	}
+	if snap, ok := index.LoadCache(a.cacheDir, m.Root); ok {
+		m.Snap = snap
+		m.Status = int(StatusReady)
+		m.ErrText = ""
+		if len(snap.Sessions) > 0 {
+			m.Session = snap.Sessions[0].Session
+		}
+	}
+}
+
+// saveCacheFor 写入当前账号的扫描结果缓存（只含元数据）。
+func (a *App) saveCacheFor(m *AccountModel) {
+	if m == nil || m.Snap == nil || a.cacheDir == "" {
+		return
+	}
+	_ = index.SaveCache(a.cacheDir, m.Snap)
 }
 
 // addAccount 注册一个账号模型（按账号目录去重）。
@@ -234,6 +322,12 @@ func (a *App) saveCurrent() {
 	m.Query = a.Query.Peek()
 	m.Session = a.Session.Peek()
 	m.Sort = a.Sort.Peek()
+	m.FilterCat = a.FilterCat.Peek()
+	m.FilterSize = a.FilterSize.Peek()
+	m.FilterTime = a.FilterTime.Peek()
+	m.FilterName = a.FilterName.Peek()
+	m.OnlyRaw = a.OnlyRaw.Peek()
+	m.OnlyThumb = a.OnlyThumb.Peek()
 	m.Sel = a.sel
 	m.RowSigs = a.rowSigs
 	m.Avatars = a.avatars
@@ -256,6 +350,12 @@ func (a *App) loadModel(m *AccountModel) {
 	a.Query.Set(m.Query)
 	a.Session.Set(m.Session)
 	a.Sort.Set(m.Sort)
+	a.FilterCat.Set(m.FilterCat)
+	a.FilterSize.Set(m.FilterSize)
+	a.FilterTime.Set(m.FilterTime)
+	a.FilterName.Set(m.FilterName)
+	a.OnlyRaw.Set(m.OnlyRaw)
+	a.OnlyThumb.Set(m.OnlyThumb)
 	a.sel = m.Sel
 	a.rowSigs = m.RowSigs
 	a.avatars = m.Avatars
@@ -273,6 +373,8 @@ func (a *App) switchAccount(dir string) {
 	a.loadModel(m)
 	a.AccountMenuOpen.Set(false)
 	a.CleanupOpen.Set(false)
+	a.AliasOpen.Set(false)
+	a.FilterOpen.Set(false)
 	a.Page.Set(0)
 	a.TreemapScope.Set(0)
 	a.WeChatRunning.Set(false)
@@ -357,6 +459,7 @@ func (a *App) finishScanFor(m *AccountModel, gen int, snap *index.Snapshot, err 
 	m.Snap = snap
 	m.Status = int(StatusReady)
 	m.ErrText = ""
+	a.saveCacheFor(m)
 	if snap == nil {
 		for id := range m.Sel {
 			if sig, ok := m.RowSigs[id]; ok && sig.Peek() {
@@ -547,6 +650,9 @@ func formatBytes(n int64) string {
 		return fmt.Sprintf("%.1f GB", float64(n)/float64(gb))
 	case n >= mb:
 		v := float64(n) / float64(mb)
+		if v >= 999.5 {
+			return fmt.Sprintf("%.1f GB", float64(n)/float64(gb))
+		}
 		if v >= 100 {
 			return fmt.Sprintf("%.0f MB", v)
 		}

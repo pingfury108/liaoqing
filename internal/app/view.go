@@ -51,8 +51,7 @@ var (
 		s.Background(s.Palette.Background),
 	)
 	titleStyle = s.Of(
-		s.Direction(s.Horizontal), s.Align(s.Center),
-		s.Height(46), s.Padding(0, 14), s.Gap(10),
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10),
 		s.Background(colSidebar),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 	)
@@ -135,9 +134,16 @@ func (a *App) View() {
 }
 
 func (a *App) titlebar() {
-	ui.Row().Style(titleStyle).Children(func() {
-		ui.Text("聊轻").Style(appNameStyle)
-		ui.Text("让聊天变轻").Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted)))
+	bar := ui.Current().TitleBar()
+	ui.Row().DragWindow().Style(titleStyle, s.Dynamic(func() s.Attr {
+		b := bar.Get()
+		h := b.Height
+		if h < 44 {
+			h = 44
+		}
+		return s.Of(s.Height(h), s.Padding(0, 12+b.Right, 0, 12+b.Left))
+	})).Children(func() {
+		ui.Text("聊轻").Style(appNameStyle).Tooltip("只读扫描微信附件，不读取消息内容，也不写入微信目录")
 		ui.Spacer()
 		a.accountSelector()
 		ui.Button(func() string {
@@ -279,7 +285,7 @@ func (a *App) sidebar() {
 		})
 
 		ui.Box().Style(s.Of(s.Padding(0, 12, 8, 12))).Children(func() {
-			ui.SearchField(a.Query).Placeholder("搜索会话标识…").Label("搜索会话标识").Style(s.Width(s.Fill))
+			ui.SearchField(a.Query).Placeholder("搜索会话名称或标识…").Label("搜索会话名称或标识").Style(s.Width(s.Fill))
 		})
 
 		sessions := ui.NewMemoFunc(func() []index.SessionStats {
@@ -288,10 +294,14 @@ func (a *App) sidebar() {
 				return nil
 			}
 			q := trimQuery(a.Query.Get())
+			acct := accountHashForRoot(a.Root)
 			out := make([]index.SessionStats, 0, len(snap.Sessions))
 			for _, st := range snap.Sessions {
-				if q != "" && !strings.Contains(strings.ToLower(st.Session), q) {
-					continue
+				if q != "" {
+					alias := strings.ToLower(a.aliasSignal(acct, st.Session).Get())
+					if !strings.Contains(strings.ToLower(st.Session), q) && !strings.Contains(alias, q) {
+						continue
+					}
 				}
 				out = append(out, st)
 			}
@@ -337,7 +347,14 @@ func (a *App) sessionRow(st index.SessionStats) {
 		a.sessionAvatarView(st, 32)
 		ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))).Children(func() {
 			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8))).Children(func() {
-				ui.Text(shortID(st.Session)).Style(monoIDStyle)
+				nameSig := a.aliasSignal(accountHashForRoot(a.Root), st.Session)
+				ui.Dynamic(func() {
+					if n := nameSig.Get(); n != "" {
+						ui.Text(n).Style(s.Of(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true), s.Grow(1), s.MinWidth(0)))
+					} else {
+						ui.Text(shortID(st.Session)).Style(s.Of(s.Font("monospace"), s.FontSize(12.5), s.FontWeight(s.Semibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true)))
+					}
+				})
 				ui.Text(formatBytes(st.LogicalBytes)).Style(sizeBold)
 			})
 			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(7))).Children(func() {
@@ -498,14 +515,15 @@ func (a *App) mainReady() {
 			a.quarantinePage()
 			return
 		}
-		a.viewbar()
 		ui.DynamicOn(a.ViewMode.Get, func(mode int) {
 			if mode == 1 {
 				ui.DynamicOn(a.TreemapScope.Get, func(scope int) {
 					if scope == 1 {
-						a.fileTreemapView()
+						ui.DynamicOn(a.Session.Get, func(sid string) {
+							a.fileTreemapPane(sid)
+						})
 					} else {
-						a.sessionTreemapView()
+						a.sessionTreemapPage()
 					}
 				})
 				return
@@ -514,33 +532,6 @@ func (a *App) mainReady() {
 				a.sessionDetail(sid)
 			})
 		})
-	})
-}
-
-// viewbar 是会话详情/方块视图上方的切换栏。
-func (a *App) viewbar() {
-	ui.Row().Style(s.Of(
-		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
-		s.Height(38), s.Padding(0, 20),
-		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
-	)).Children(func() {
-		ui.Dynamic(func() {
-			if a.ViewMode.Get() == 0 {
-				ui.Text("会话附件").Style(TinyMuted)
-				return
-			}
-			if a.TreemapScope.Get() == 1 {
-				ui.Button("← 返回所有会话").Label("返回所有会话").
-					Style(s.Of(s.FontSize(11.5), s.Padding(2, 8), s.Height(24))).
-					OnClick(func() { a.TreemapScope.Set(0) })
-				ui.Text(func() string { return "会话 " + shortID(a.Session.Get()) + " · 按文件大小" }).Style(TinyMuted)
-				return
-			}
-			ui.Text("全部会话 · 按占用大小").Style(TinyMuted)
-		})
-		ui.Spacer()
-		ui.Text("视图").Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted)))
-		ui.Segmented(a.ViewMode, "列表", "方块").Label("视图切换")
 	})
 }
 
@@ -553,12 +544,19 @@ func (a *App) sessionDetail(sid string) {
 		return
 	}
 	// 头部
-	ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12), s.Padding(14, 20, 10, 20))).Children(func() {
-		ui.Avatar(shortID(sid), nil).Style(s.Of(s.Width(40), s.Height(40)))
-		ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(3))).Children(func() {
+	ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(12, 20, 6, 20))).Children(func() {
+		ui.Avatar(shortID(sid), nil).Style(s.Of(s.Width(36), s.Height(36)))
+		nameSig := a.aliasSignal(accountHashForRoot(a.Root), sid)
+		ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))).Children(func() {
 			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))).Children(func() {
-				ui.Text(sid).Style(s.Of(s.Font("monospace"), s.FontSize(17), s.FontWeight(s.Bold)))
-				ui.Text("会话标识").Style(s.Of(s.FontSize(10.5), s.FontWeight(s.Semibold), s.Padding(1, 7), s.Radius(5), s.Background(colBadgeGrayBG), s.TextColor(colBadgeGrayFG)))
+				ui.Dynamic(func() {
+					if n := nameSig.Get(); n != "" {
+						ui.Text(n).Style(s.Of(s.FontSize(17), s.FontWeight(s.Bold), s.SingleLine(true))).Tooltip("会话标识 " + sid)
+						ui.Text(shortID(sid)).Style(s.Of(s.Font("monospace"), s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))).Tooltip("完整标识 " + sid)
+					} else {
+						ui.Text(shortID(sid)).Style(s.Of(s.Font("monospace"), s.FontSize(17), s.FontWeight(s.Bold), s.SingleLine(true))).Tooltip("完整标识 " + sid)
+					}
+				})
 			})
 			ui.Text(func() string {
 				snap := a.Snap.Get()
@@ -569,9 +567,12 @@ func (a *App) sessionDetail(sid string) {
 				if st == nil {
 					return "会话不存在"
 				}
-				return fmt.Sprintf("共 %s 项 · 逻辑 %s · 含硬链接重复计数", formatInt(st.Files), formatBytes(st.LogicalBytes))
-			}).Style(mutedStyle)
+				return fmt.Sprintf("%s 项 · 逻辑 %s", formatInt(st.Files), formatBytes(st.LogicalBytes))
+			}).Style(mutedStyle).Tooltip("逻辑大小按路径重复计算硬链接；预计可释放需同时选中所有链接")
 		})
+		ui.Button("重命名").Label("重命名会话").Tooltip("给这个会话起个容易认的名字").
+			Style(s.Of(s.FontSize(11.5), s.Padding(2, 8), s.Height(24), s.BorderWidth(0), s.Background(s.LightDark(s.RGBA(0, 0, 0, 0.04), s.RGBA(255, 255, 255, 0.06))))).
+			OnClick(func() { a.openAliasDialog() })
 	})
 
 	// 类型占比条 + 图例
@@ -597,39 +598,56 @@ func (a *App) sessionDetail(sid string) {
 			}
 		}
 		sort.SliceStable(items, func(i, j int) bool { return items[i].v > items[j].v })
-		ui.Column().Style(s.Of(s.Direction(s.Vertical), s.Gap(8), s.Padding(0, 20, 10, 20))).Children(func() {
-			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(9), s.Radius(5), s.Overflow(s.Clip), s.Background(s.Palette.Border))).Children(func() {
+		ui.Column().Style(s.Of(s.Direction(s.Vertical), s.Gap(6), s.Padding(0, 20, 8, 20))).Children(func() {
+			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(7), s.Radius(4), s.Overflow(s.Clip), s.Background(s.Palette.Border))).Children(func() {
 				if total == 0 {
 					return
 				}
 				for _, it := range items {
-					ui.Box().Style(s.Of(s.Height(9), s.Width(s.Percent(float32(it.v)*100/float32(total))), s.Background(categoryColor(it.c))))
+					ui.Box().Style(s.Of(s.Height(7), s.Width(s.Percent(float32(it.v)*100/float32(total))), s.Background(categoryColor(it.c))))
 				}
 			})
 			if total == 0 {
 				ui.Text("该会话没有附件").Style(TinyMuted)
 				return
 			}
-			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Wrap(true), s.GapX(14), s.GapY(4), s.Align(s.Center))).Children(func() {
-				for _, it := range items {
-					ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(5))).Children(func() {
-						ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(2), s.Background(categoryColor(it.c))))
-						ui.Text(fmt.Sprintf("%s %s %.1f%%", it.c.String(), formatBytes(it.v), float64(it.v)*100/float64(total))).
-							Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted)))
+			// 紧凑图例：只显示占比 >= 1% 的前 4 类，其余合并为「其他 N 类」
+			type legendItem struct {
+				cat   wx.Category
+				label string
+				v     int64
+				pct   float64
+			}
+			var legend []legendItem
+			var restV int64
+			restKinds := 0
+			for _, it := range items {
+				pct := float64(it.v) * 100 / float64(total)
+				if pct >= 1 && len(legend) < 4 {
+					legend = append(legend, legendItem{cat: it.c, label: it.c.String(), v: it.v, pct: pct})
+				} else {
+					restV += it.v
+					restKinds++
+				}
+			}
+			if restV > 0 {
+				legend = append(legend, legendItem{cat: wx.CatOther, label: fmt.Sprintf("其他 %d 类", restKinds), v: restV, pct: float64(restV) * 100 / float64(total)})
+			}
+			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.GapX(14), s.Align(s.Center))).Children(func() {
+				for _, it := range legend {
+					ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(5), s.SingleLine(true))).Children(func() {
+						ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(2), s.Background(categoryColor(it.cat))))
+						ui.Text(fmt.Sprintf("%s %.0f%%", it.label, it.pct)).
+							Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))).Tooltip(formatBytes(it.v))
 					})
 				}
 			})
 		})
 	})
 
-	// 工具栏
-	ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(8, 20), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))).Children(func() {
-		ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))).Children(func() {
-			ui.Text("排序").Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted)))
-			ui.Segmented(a.Sort, "大小", "时间", "名称").Label("文件排序")
-		})
-		ui.Text("只读扫描 · 未读取消息内容").Style(TinyMuted)
-	})
+	files := a.sessionFilesMemo(sid)
+	a.fileToolbar(sid, files, true)
+	a.filterChips(files)
 
 	// 文件表头
 	ui.Row().Style(headRowStyle).Children(func() {
@@ -647,56 +665,16 @@ func (a *App) sessionDetail(sid string) {
 		})
 	})
 
-	a.fileList(sid)
+	a.fileList(sid, files)
 }
 
-func (a *App) fileList(sid string) {
-	files := ui.NewMemoFunc(func() []index.File {
-		snap := a.Snap.Get()
-		if snap == nil {
-			return nil
-		}
-		mode := a.Sort.Get()
-		out := make([]index.File, 0, 128)
-		for _, f := range snap.Files {
-			if f.Session == sid {
-				out = append(out, f)
-			}
-		}
-		switch mode {
-		case 0:
-			sort.SliceStable(out, func(i, j int) bool {
-				if out[i].Size != out[j].Size {
-					return out[i].Size > out[j].Size
-				}
-				return out[i].ID < out[j].ID
-			})
-		case 1:
-			sort.SliceStable(out, func(i, j int) bool {
-				if out[i].ModTime != out[j].ModTime {
-					return out[i].ModTime > out[j].ModTime
-				}
-				return out[i].ID < out[j].ID
-			})
-		default:
-			sort.SliceStable(out, func(i, j int) bool {
-				a := strings.ToLower(out[i].Name)
-				b := strings.ToLower(out[j].Name)
-				if a != b {
-					return a < b
-				}
-				return out[i].ID < out[j].ID
-			})
-		}
-		return out
-	}, nil)
-
+func (a *App) fileList(sid string, files *ui.Memo[[]index.File]) {
 	ui.List(files, func(f index.File) string { return f.ID }, func(f index.File, r ui.ListRow) {
 		a.fileRow(f)
-	}).RowHeight(46).Label("文件列表").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+	}).RowHeight(42).Label("文件列表").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 		ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(44, 20), s.Align(s.Center), s.Gap(4))).Children(func() {
-			ui.Text("没有附件").Style(s.Of(s.FontSize(13), s.FontWeight(s.Semibold)))
-			ui.Text("这个会话没有可显示的附件文件。").Style(mutedStyle)
+			ui.Text("没有可显示的附件").Style(s.Of(s.FontSize(13), s.FontWeight(s.Semibold)))
+			ui.Text("这个会话没有附件，或没有符合筛选条件的文件。").Style(mutedStyle)
 		})
 	})
 }
@@ -709,7 +687,7 @@ func (a *App) fileRow(f index.File) {
 			Style(s.Of(s.Width(22)))
 		ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(1))).Children(func() {
 			ui.Text(f.Name).Style(fileName).OnClick(func() { a.toggleFile(f.ID) })
-			ui.Text(shortID(f.Session) + "/" + f.Dir + "/").Style(filePath)
+			ui.Text(f.Dir + "/").Style(filePath)
 		})
 		ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Width(colBadgesW))).Children(func() {
 			if f.Flags&wx.FlagRawVideo != 0 {
@@ -787,6 +765,13 @@ func (a *App) statusbar() {
 				ui.Text("移入隔离区可随时还原；清空隔离区后才真正释放磁盘空间").Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)))
 			})
 		})
+		ui.Show(func() bool {
+			v := a.Sel.Get()
+			return v != nil && v.Count > 0
+		}, func() {
+			ui.Button("清空已选").Label("清空已选").Style(s.Of(s.FontSize(11.5), s.Padding(2, 8), s.Height(24))).
+				OnClick(func() { a.resetSelection() })
+		})
 		ui.PrimaryButton("清理…").Label("清理…").Disabled(func() bool {
 			v := a.Sel.Get()
 			return v == nil || v.Count == 0 || a.Busy.Get()
@@ -828,4 +813,5 @@ func (a *App) dialogs() {
 	a.cleanupDialog()
 	a.purgeAlert()
 	a.resultDialog()
+	a.aliasDialog()
 }

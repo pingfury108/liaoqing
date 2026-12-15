@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -14,11 +15,13 @@ import (
 
 func (a *App) initQuarantine(dir string) {
 	if dir == "" {
-		d, err := quarantine.DefaultDir()
-		if err != nil {
-			d = "liaoqing-quarantine"
+		if a.dataDir != "" {
+			dir = filepath.Join(a.dataDir, "quarantine")
+		} else if d, err := quarantine.DefaultDir(); err == nil {
+			dir = d
+		} else {
+			dir = "liaoqing-quarantine"
 		}
-		dir = d
 	}
 	a.Q = quarantine.New(dir, func() bool {
 		return a.checkRunning != nil && a.checkRunning()
@@ -149,6 +152,7 @@ func (a *App) finishMove(m *AccountModel, res quarantine.BatchResult, err error)
 		}
 		if m.Snap != nil {
 			m.Snap = m.Snap.RemoveFiles(ids)
+			a.saveCacheFor(m)
 		}
 		if a.cur == m {
 			a.Snap.Set(m.Snap)
@@ -212,6 +216,7 @@ func (a *App) finishRestore(target *AccountModel, res quarantine.Result, err err
 		if target.Session == "" && len(target.Snap.Sessions) > 0 {
 			target.Session = target.Snap.Sessions[0].Session
 		}
+		a.saveCacheFor(target)
 		if a.cur == target {
 			a.Snap.Set(target.Snap)
 			a.Status.Set(target.Status)

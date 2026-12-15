@@ -157,6 +157,12 @@ func TestCleanupMoveRestoreAndPurge(t *testing.T) {
 	if _, ok := env.app.Snap.Peek().FileByID("aaaa1111bbbb2222/File/doc.pdf"); ok {
 		t.Errorf("snapshot should no longer contain moved file")
 	}
+	// 清理后缓存同步更新（不含已移入隔离区的文件）
+	if cached, ok := index.LoadCache(filepath.Join(filepath.Dir(env.qdir), "cache"), env.root); !ok {
+		t.Errorf("cache should be saved after move")
+	} else if _, ok := cached.FileByID("aaaa1111bbbb2222/File/doc.pdf"); ok {
+		t.Errorf("cache still contains moved file")
+	}
 
 	// 进入隔离区并还原
 	mustClick(t, tt, "隔离区")
@@ -423,7 +429,7 @@ func TestStartupDoesNotAutoScan(t *testing.T) {
 	mt := filepath.Join(acct, "Message", "MessageTemp")
 	writeTestFile(t, filepath.Join(mt, "sess1", "File", "a.pdf"), 128)
 	root := wx.Root{AccountDir: acct, MessageTemp: mt, AccountHash: "acct"}
-	a := New([]wx.Root{root})
+	a := newAppWithDataDir([]wx.Root{root}, t.TempDir())
 	if a.Status.Peek() != int(StatusIdle) {
 		t.Fatalf("startup status = %d, want Idle", a.Status.Peek())
 	}
@@ -554,5 +560,116 @@ func TestTreemapAggregatesManyFiles(t *testing.T) {
 	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Errorf("untracked signal reads: %v", u)
+	}
+}
+
+func TestSessionAliasRenamePersistClear(t *testing.T) {
+	env := newTestEnv(t)
+	tt := ui.NewTester(env.app.View, 1100, 720)
+
+	mustClick(t, tt, "重命名会话")
+	if !tt.HasText("给会话起个名字") {
+		t.Fatalf("alias dialog not open:\n%s", allText(tt))
+	}
+	mustClick(t, tt, "会话别名")
+	tt.Type("家人群")
+	mustClick(t, tt, "保存")
+	if !tt.HasText("家人群") || !strings.Contains(allText(tt), "家人群") {
+		t.Fatalf("alias not shown after save:\n%s", allText(tt))
+	}
+	if _, err := os.Stat(env.app.aliasPath); err != nil {
+		t.Fatalf("aliases.json not written: %v", err)
+	}
+	// 重新创建应用（同一数据目录）应能读回别名
+	a2 := NewWithSnapshot(env.root, env.snap, env.qdir)
+	if got := a2.aliasSignal(accountHashForRoot(env.root), "aaaa1111bbbb2222").Peek(); got != "家人群" {
+		t.Fatalf("alias after reload = %q", got)
+	}
+	// 清除别名
+	mustClick(t, tt, "重命名会话")
+	mustClick(t, tt, "清除别名")
+	if strings.Contains(allText(tt), "家人群") {
+		t.Fatalf("alias still shown after clear:\n%s", allText(tt))
+	}
+	if got := env.app.aliasSignal(accountHashForRoot(env.root), "aaaa1111bbbb2222").Peek(); got != "" {
+		t.Fatalf("alias signal after clear = %q", got)
+	}
+}
+
+func TestFileFiltersSelectAllAndTreemap(t *testing.T) {
+	env := newTestEnv(t)
+	tt := ui.NewTester(env.app.View, 1100, 720)
+
+	// 按类型筛选：打开筛选弹出层选择视频，再关闭弹出层
+	mustClick(t, tt, "筛选")
+	mustClick(t, tt, "视频")
+	mustClick(t, tt, "筛选")
+	txt := allText(tt)
+	if !strings.Contains(txt, "347_1796819165_raw.mp4") || strings.Contains(txt, "doc.pdf") {
+		t.Fatalf("type filter failed:\n%s", txt)
+	}
+	if !strings.Contains(txt, "移除筛选 视频") {
+		t.Fatalf("active filter chip missing:\n%s", txt)
+	}
+	mustClick(t, tt, "全选筛选结果")
+	if v := env.app.Sel.Peek(); v == nil || v.Count != 1 || v.Logical != 800 {
+		t.Fatalf("select filtered = %+v", v)
+	}
+	mustClick(t, tt, "清空已选")
+	if v := env.app.Sel.Peek(); v == nil || v.Count != 0 {
+		t.Fatalf("clear selection = %+v", v)
+	}
+	// 点击条件芯片移除筛选
+	mustClick(t, tt, "移除筛选 视频")
+	if !strings.Contains(allText(tt), "doc.pdf") {
+		t.Fatalf("removing filter chip should restore files")
+	}
+	// 按文件名筛选
+	mustClick(t, tt, "筛选文件名")
+	tt.Type("doc")
+	txt = allText(tt)
+	if !strings.Contains(txt, "doc.pdf") || strings.Contains(txt, "347_1796819165_raw.mp4") {
+		t.Fatalf("name filter failed:\n%s", txt)
+	}
+	mustClick(t, tt, "全选筛选结果")
+	if v := env.app.Sel.Peek(); v == nil || v.Count != 1 || v.Logical != 300 {
+		t.Fatalf("select name filter = %+v", v)
+	}
+	// 筛选在方块文件级同样生效
+	mustClick(t, tt, "方块")
+	mustClick(t, tt, "会话方块 aaaa1111bbbb2222")
+	txt = allText(tt)
+	if !strings.Contains(txt, "doc.pdf") || strings.Contains(txt, "347_1796819165_raw.mp4") {
+		t.Fatalf("treemap filter failed:\n%s", txt)
+	}
+}
+
+func TestStartupLoadsCacheWithoutScanning(t *testing.T) {
+	base := t.TempDir()
+	acct := filepath.Join(base, "acct")
+	mt := filepath.Join(acct, "Message", "MessageTemp")
+	writeTestFile(t, filepath.Join(mt, "sess1", "File", "cached.pdf"), 256)
+	root := wx.Root{AccountDir: acct, MessageTemp: mt, AccountHash: "acct"}
+	snap, err := index.Scan(context.Background(), root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	if err := index.SaveCache(filepath.Join(dataDir, "cache"), snap); err != nil {
+		t.Fatal(err)
+	}
+	a := newAppWithDataDir([]wx.Root{root}, dataDir)
+	if a.Status.Peek() != int(StatusReady) || a.Snap.Peek() == nil {
+		t.Fatalf("cache should load as Ready: status=%d", a.Status.Peek())
+	}
+	if _, ok := a.Snap.Peek().FileByID(index.FileID("sess1", "File/cached.pdf")); !ok {
+		t.Fatal("cached file missing")
+	}
+	tt := ui.NewTester(a.View, 1100, 720)
+	if !tt.HasText("cached.pdf") {
+		t.Fatalf("cached snapshot not shown:\n%s", allText(tt))
+	}
+	if strings.Contains(allText(tt), "开始扫描") {
+		t.Fatalf("should show cached data, not start page")
 	}
 }

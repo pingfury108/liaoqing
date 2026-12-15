@@ -88,6 +88,12 @@ type tmSessionEntry struct {
 	st index.SessionStats
 }
 
+// sessionTreemapPage 是会话级方块页：顶部工具栏 + 矩形树图。
+func (a *App) sessionTreemapPage() {
+	a.treemapToolbar()
+	a.sessionTreemapView()
+}
+
 // sessionTreemapView 显示会话级矩形树图：面积 ∝ 会话占用。
 func (a *App) sessionTreemapView() {
 	ui.Dynamic(func() {
@@ -184,10 +190,17 @@ func (a *App) sessionBlock(st index.SessionStats, r treemap.Rect) {
 			if w >= 84 {
 				ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(2), s.Background(categoryColor(cat))))
 			}
-			ui.Text(shortID(st.Session)).Style(s.Of(
-				s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold),
-				s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-			))
+			nameSig := a.aliasSignal(accountHashForRoot(a.Root), st.Session)
+			ui.Dynamic(func() {
+				if n := nameSig.Get(); n != "" {
+					ui.Text(n).Style(s.Of(s.FontSize(12.5), s.FontWeight(s.Semibold), s.SingleLine(true), s.Grow(1), s.MinWidth(0)))
+				} else {
+					ui.Text(shortID(st.Session)).Style(s.Of(
+						s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold),
+						s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+					))
+				}
+			})
 		})
 		if w >= 72 && h >= 44 {
 			ui.Text(formatBytes(st.LogicalBytes)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Bold), s.SingleLine(true)))
@@ -211,63 +224,68 @@ func (a *App) sessionAvatarView(st index.SessionStats, size float32) {
 	ui.Avatar(shortID(st.Session), nil).Style(style)
 }
 
-// fileTreemapView 显示当前会话的文件级矩形树图：面积 ∝ 文件大小。
-func (a *App) fileTreemapView() {
-	ui.Dynamic(func() {
-		snap := a.Snap.Get()
-		sid := a.Session.Get()
-		ui.Box().Style(tmAreaStyle).Children(func() {
-			if snap == nil || sid == "" {
-				ui.Column().Style(pageStyle).Children(func() {
-					ui.Text("选择一个会话").Style(mutedStyle)
-				})
-				return
-			}
-			files := make([]index.File, 0, 64)
-			for _, f := range snap.Files {
-				if f.Session == sid && f.Size > 0 {
-					files = append(files, f)
+// fileTreemapPane 是文件级矩形树图（含筛选栏）：面积 ∝ 文件大小。
+func (a *App) fileTreemapPane(sid string) {
+	memo := a.sessionFilesMemo(sid)
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))).Children(func() {
+		a.fileToolbar(sid, memo, false)
+		a.filterChips(memo)
+		ui.Dynamic(func() {
+			list := memo.Get()
+			ui.Box().Style(tmAreaStyle).Children(func() {
+				if sid == "" {
+					ui.Column().Style(pageStyle).Children(func() {
+						ui.Text("选择一个会话").Style(mutedStyle)
+					})
+					return
 				}
-			}
-			if len(files) == 0 {
-				ui.Column().Style(pageStyle).Children(func() {
-					ui.Text("这个会话没有附件").Style(mutedStyle)
-				})
-				return
-			}
-			sort.SliceStable(files, func(i, j int) bool {
-				if files[i].Size != files[j].Size {
-					return files[i].Size > files[j].Size
+				files := make([]index.File, 0, len(list))
+				for _, f := range list {
+					if f.Size > 0 {
+						files = append(files, f)
+					}
 				}
-				return files[i].ID < files[j].ID
+				if len(files) == 0 {
+					ui.Column().Style(pageStyle).Children(func() {
+						ui.Text("没有可显示的附件").Style(mutedStyle)
+					})
+					return
+				}
+				sort.SliceStable(files, func(i, j int) bool {
+					if files[i].Size != files[j].Size {
+						return files[i].Size > files[j].Size
+					}
+					return files[i].ID < files[j].ID
+				})
+				var restCount int
+				var restBytes int64
+				if len(files) > tmMaxBlocks {
+					for _, f := range files[tmMaxBlocks:] {
+						restCount++
+						restBytes += f.Size
+					}
+					files = files[:tmMaxBlocks]
+				}
+				values := make([]float64, 0, len(files)+1)
+				for _, f := range files {
+					values = append(values, float64(f.Size))
+				}
+				if restCount > 0 {
+					values = append(values, float64(restBytes))
+				}
+				rects := treemap.Squarify(values, tmW, tmH)
+				snap := a.Snap.Get()
+				for i, f := range files {
+					a.fileBlock(f, snap, rects[i])
+				}
+				if restCount > 0 {
+					a.treemapOtherBlock(rects[len(files)],
+						fmt.Sprintf("其余 %d 个文件", restCount), formatBytes(restBytes),
+						func() { a.ViewMode.Set(0) },
+						"其余文件合计大小；点击切换到列表查看",
+						"其余文件")
+				}
 			})
-			var restCount int
-			var restBytes int64
-			if len(files) > tmMaxBlocks {
-				for _, f := range files[tmMaxBlocks:] {
-					restCount++
-					restBytes += f.Size
-				}
-				files = files[:tmMaxBlocks]
-			}
-			values := make([]float64, 0, len(files)+1)
-			for _, f := range files {
-				values = append(values, float64(f.Size))
-			}
-			if restCount > 0 {
-				values = append(values, float64(restBytes))
-			}
-			rects := treemap.Squarify(values, tmW, tmH)
-			for i, f := range files {
-				a.fileBlock(f, snap, rects[i])
-			}
-			if restCount > 0 {
-				a.treemapOtherBlock(rects[len(files)],
-					fmt.Sprintf("其余 %d 个文件", restCount), formatBytes(restBytes),
-					func() { a.ViewMode.Set(0) },
-					"其余文件合计大小；点击切换到列表查看",
-					"其余文件")
-			}
 		})
 	})
 }

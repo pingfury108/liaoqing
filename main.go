@@ -50,6 +50,8 @@ func main() {
 			MinHeight: 560,
 			// 下次打开回到上次的位置与大小。
 			StateKey: "main",
+			// 隐藏系统标题栏，保留红绿灯；内容区顶栏成为统一标题栏（可拖拽）。
+			TitleBarStyle: mygo.TitleBarHiddenInset,
 			// 原生 UI：由 MyGo 自己绘制，不启动 WebView。
 			Content: ui.View(a.View),
 		})
