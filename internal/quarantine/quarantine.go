@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/pingfury108/liaoqing/internal/index"
@@ -199,20 +198,7 @@ func (m *Manager) dstPath(batchID, session, rel string) (string, error) {
 }
 
 func sameVolume(a, b string) (bool, error) {
-	sa, err := os.Stat(a)
-	if err != nil {
-		return false, err
-	}
-	sb, err := os.Stat(b)
-	if err != nil {
-		return false, err
-	}
-	da, oka := sa.Sys().(*syscall.Stat_t)
-	db, okb := sb.Sys().(*syscall.Stat_t)
-	if !oka || !okb {
-		return true, nil
-	}
-	return da.Dev == db.Dev, nil
+	return wx.SameVolume(a, b)
 }
 
 // Preflight 校验全局前置条件与每个文件的身份；不修改磁盘。
@@ -290,8 +276,8 @@ func (m *Manager) checkFile(root wx.Root, f index.File, requireStat bool) error 
 	if st.ModTime().UnixNano() != f.ModTime {
 		return fmt.Errorf("文件修改时间已变化")
 	}
-	if sst, ok := st.Sys().(*syscall.Stat_t); ok && f.Ino != 0 {
-		if uint64(sst.Ino) != f.Ino || uint64(sst.Dev) != f.Dev {
+	if dev, ino, _, ok := wx.FileStat(st); ok && f.Ino != 0 {
+		if ino != f.Ino || dev != f.Dev {
 			return fmt.Errorf("文件已被替换（inode 变化）")
 		}
 	}

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Build macOS app
+        run: go tool mygo build -platform "darwin/universal"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liaoqing-macos
+          path: build/
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install NSIS, for the Windows installers
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build Windows apps
+        run: go tool mygo build -platform "windows/amd64,windows/arm64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liaoqing-windows
+          path: build/
+          if-no-files-found: error

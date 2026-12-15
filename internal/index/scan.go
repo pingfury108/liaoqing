@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/pingfury108/liaoqing/internal/wx"
@@ -206,10 +205,10 @@ func Scan(ctx context.Context, root wx.Root, onProgress func(Progress)) (*Snapsh
 				Group:    -1,
 				Flags:    flags,
 			}
-			if st, ok := info.Sys().(*syscall.Stat_t); ok {
-				f.Dev = uint64(st.Dev)
-				f.Ino = uint64(st.Ino)
-				f.Nlink = uint32(st.Nlink)
+			if dev, ino, nlink, ok := wx.FileStat(info); ok {
+				f.Dev = dev
+				f.Ino = ino
+				f.Nlink = nlink
 			}
 			snap.Files = append(snap.Files, f)
 			acc.stats.Files++

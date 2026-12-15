@@ -4,6 +4,10 @@
   "identifier": "com.pingfury.liaoqing",
   "version": "0.1.0",
   "out": "build",
+  "updates": {
+    "publicKey": "UKKJixkcfqwQ3cCGYsgWYmAhR+pMmc5/ne2A78NAOg4=",
+    "github": "pingfury108/liaoqing"
+  },
   "ios": { "minimumSystemVersion": "17.0" },
   "android": { "minSdk": 26 }
 }

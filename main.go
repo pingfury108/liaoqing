@@ -9,6 +9,7 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 	"github.com/pingfury108/liaoqing/internal/app"
 	"github.com/pingfury108/liaoqing/internal/wx"
@@ -40,6 +41,23 @@ func newApp() *app.App {
 }
 
 func main() {
+	// MyGo 自带更新插件：启动 10 秒后后台检查，之后每天检查一次；
+	// 新版本显示更新窗口，下载校验签名并重启安装。开发构建不会检查。
+	mygo.Use(updater.Plugin)
+	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+		{Label: "聊轻", Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleAbout},
+			updater.MenuItem(),
+			mygo.Separator(),
+			{Role: mygo.RoleHide},
+			{Role: mygo.RoleHideOthers},
+			{Role: mygo.RoleUnhide},
+			mygo.Separator(),
+			{Role: mygo.RoleQuit},
+		}},
+		{Role: mygo.RoleEditMenu},
+		{Role: mygo.RoleWindowMenu},
+	}))
 	a := newApp()
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
