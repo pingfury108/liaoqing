@@ -1,0 +1,57 @@
+// 聊轻（LiaoQing）：给电脑版微信的聊天存储做一次体检。
+//
+//	go tool mygo dev    # 开发运行
+//	go tool mygo build  # 打包
+package main
+
+import (
+	"errors"
+	"log"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/pingfury108/liaoqing/internal/app"
+	"github.com/pingfury108/liaoqing/internal/wx"
+)
+
+// newApp 定位微信数据并创建应用状态。找不到数据或版本不支持时，
+// 窗口仍会打开并显示对应的状态页。
+func newApp() *app.App {
+	root, err := wx.Discover()
+	if err == nil {
+		return app.New(root, true)
+	}
+	a := app.New(wx.Root{}, false)
+	a.ErrText.Set(err.Error())
+	switch {
+	case errors.Is(err, wx.ErrNoPermission):
+		a.Status.Set(int(app.StatusNoPermission))
+	case errors.Is(err, wx.ErrUnsupported):
+		a.Status.Set(int(app.StatusUnsupported))
+	case errors.Is(err, wx.ErrNoData), errors.Is(err, wx.ErrInvalidRoot):
+		a.Status.Set(int(app.StatusNoData))
+	default:
+		a.Status.Set(int(app.StatusError))
+	}
+	return a
+}
+
+func main() {
+	a := newApp()
+	mygo.App.WhenReady(func() {
+		mygo.NewWindow(mygo.WindowOptions{
+			Title:     "聊轻",
+			Width:     1100,
+			Height:    720,
+			MinWidth:  860,
+			MinHeight: 560,
+			// 下次打开回到上次的位置与大小。
+			StateKey: "main",
+			// 原生 UI：由 MyGo 自己绘制，不启动 WebView。
+			Content: ui.View(a.View),
+		})
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
