@@ -2,7 +2,7 @@
   "name": "聊轻",
   "slug": "liaoqing",
   "identifier": "com.pingfury.liaoqing",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "out": "build",
   "updates": {
     "publicKey": "UKKJixkcfqwQ3cCGYsgWYmAhR+pMmc5/ne2A78NAOg4=",
