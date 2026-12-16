@@ -16,6 +16,9 @@ func (a *App) cleanupDialog() {
 		ui.Column().Style(s.Of(s.Direction(s.Vertical), s.Gap(10), s.Width(500))).Children(func() {
 			ui.Text("移入隔离区？").Style(s.Of(s.FontSize(16), s.FontWeight(s.Bold)))
 			ui.Text("账号 " + shortID(a.Root.AccountHash)).Style(TinyMuted)
+			ui.Show(func() bool { return a.Root.Is4x() }, func() {
+				ui.Text("微信 4.x 无密钥模式：仅按文件路径分析；视频与文件未归属具体会话，清理后对应聊天中的媒体可能显示为已过期。").Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.LineHeight(1.55)))
+			})
 			ui.Dynamic(func() {
 				cv := a.Cleanup.Get()
 				if cv == nil || len(cv.Files) == 0 {
@@ -52,7 +55,7 @@ func (a *App) cleanupDialog() {
 							border = s.Of(border, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
 						}
 						ui.Row().Style(border).Children(func() {
-							ui.Text(shortID(sid)).Style(s.Of(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold)))
+							ui.Text(a.sessionLabel(sid)).Style(s.Of(s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold)))
 							ui.Textf("%d 项", g.n).Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted)))
 							ui.Spacer()
 							ui.Text(formatBytes(g.bytes)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Semibold)))
@@ -243,7 +246,7 @@ func (a *App) batchCard(b quarantine.Batch) {
 			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(0, 12), s.Width(s.Fill))).Children(func() {
 				ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(4), s.Background(categoryColor(it.Category))))
 				ui.Text(it.Name).Style(s.Of(s.FontSize(12.5), s.SingleLine(true), s.Grow(1)))
-				ui.Text(shortID(it.Session) + " · " + it.Dir).Style(s.Of(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)))
+				ui.Text(a.sessionLabel(it.Session) + " · " + it.Dir).Style(s.Of(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)))
 				ui.Box().Style(rightCell(70)).Children(func() {
 					ui.Text(formatBytes(it.Size)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Semibold)))
 				})

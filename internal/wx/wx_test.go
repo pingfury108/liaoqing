@@ -52,13 +52,65 @@ func TestValidateAccountAndMessageTemp(t *testing.T) {
 	}
 }
 
-func TestValidateUnsupported4x(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "xwechat_files", "wxid_abc")
+func TestValidate4x(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "xwechat_files")
+	dir := filepath.Join(root, "wxid_abc")
 	if err := os.MkdirAll(filepath.Join(dir, "db_storage"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Validate(dir); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("err = %v, want ErrUnsupported", err)
+	r, err := Validate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Layout != Layout4x || r.AccountHash != "wxid_abc" || r.BaseDir() != dir || !r.Is4x() {
+		t.Fatalf("unexpected 4x root: %+v", r)
+	}
+	// 不能直接把 xwechat_files 根目录当账号
+	if _, err := Validate(root); !errors.Is(err, ErrInvalidRoot) {
+		t.Fatalf("err = %v, want ErrInvalidRoot", err)
+	}
+}
+
+func TestCleanable4x(t *testing.T) {
+	for _, yes := range []string{
+		"msg/attach/abcdef/2026-12/Img/a.dat",
+		"msg/video/2026-12/a.mp4",
+		"msg/file/2026-12/doc.pdf",
+		"msg/migrate/x",
+		"cache/x",
+		"temp/y",
+		"business/sns/z",
+	} {
+		if !Cleanable4xRel(yes) {
+			t.Errorf("Cleanable4xRel(%q) = false, want true", yes)
+		}
+	}
+	for _, no := range []string{
+		"db_storage/message/message_0.db",
+		"config/a",
+		"resource/a",
+		"msg/other/a",
+		"msg/attach/../../evil",
+		"/abs/path",
+	} {
+		if Cleanable4xRel(no) {
+			t.Errorf("Cleanable4xRel(%q) = true, want false", no)
+		}
+	}
+	cls, ok := Classify4x("msg/attach/abcdef0123456789/2026-12/Img/foo_t.dat")
+	if !ok || cls.Session != "abcdef0123456789" || cls.Category != CatImage || cls.Flags&FlagThumbnail == 0 {
+		t.Fatalf("attach thumb classify = %+v ok=%v", cls, ok)
+	}
+	cls, ok = Classify4x("msg/video/2026-12/abc.mp4")
+	if !ok || cls.Session != SessionUnassignedVideo || cls.Category != CatVideo {
+		t.Fatalf("video classify = %+v ok=%v", cls, ok)
+	}
+	cls, ok = Classify4x("msg/file/2026-12/doc.pdf")
+	if !ok || cls.Session != SessionUnassignedFile || cls.Category != CatFile {
+		t.Fatalf("file classify = %+v ok=%v", cls, ok)
+	}
+	if _, ok := Classify4x("db_storage/message/message_0.db"); ok {
+		t.Error("db_storage must not be cleanable")
 	}
 }
 
@@ -89,11 +141,25 @@ func TestDiscoverIn(t *testing.T) {
 
 	// 只有 4.x 结构
 	home2 := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(home2, "Documents", "xwechat_files"), 0o755); err != nil {
+	acct4 := filepath.Join(home2, "Documents", "xwechat_files", "wxid_4x_test")
+	if err := os.MkdirAll(filepath.Join(acct4, "db_storage", "message"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := discoverIn(home2); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("err = %v, want ErrUnsupported", err)
+	rs4, err := discoverIn(home2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs4) != 1 || rs4[0].Layout != Layout4x || rs4[0].AccountDir != acct4 {
+		t.Fatalf("4x discover = %+v", rs4)
+	}
+
+	// 空 xwechat_files 没有账号
+	home3 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home3, "Documents", "xwechat_files"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := discoverIn(home3); !errors.Is(err, ErrNoData) {
+		t.Fatalf("err = %v, want ErrNoData", err)
 	}
 
 	// 没有任何数据

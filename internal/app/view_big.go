@@ -127,7 +127,7 @@ func (a *App) bigFileRow(f index.File) {
 			ui.Text(func() string {
 				name := a.aliasSignal(accountHashForRoot(a.Root), f.Session).Get()
 				if name == "" {
-					name = shortID(f.Session)
+					name = a.sessionLabel(f.Session)
 				}
 				return name + " · " + f.Dir + "/"
 			}).Style(s.Of(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)))

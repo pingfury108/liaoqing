@@ -5,6 +5,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"strings"
 
 	xdraw "golang.org/x/image/draw"
 
@@ -25,9 +26,12 @@ func (a *App) thumbSignal(f index.File) *ui.Signal[*ui.Bitmap] {
 		return sig
 	}
 	root := a.Root
+	if root.Is4x() && strings.HasSuffix(strings.ToLower(f.Name), ".dat") {
+		return sig // 4.x .dat 为加密图片，未取钥模式不解码
+	}
 	c := a.ctx
 	go func() {
-		path, err := wx.CheckNoSymlink(root.MessageTemp, f.Session+"/"+filepath.ToSlash(f.Rel))
+		path, err := root.FilePath(f.Session, f.Rel)
 		if err != nil {
 			return
 		}

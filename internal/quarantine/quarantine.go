@@ -96,7 +96,8 @@ type Manifest struct {
 	BatchID   string     `json:"batchId"`
 	CreatedAt time.Time  `json:"createdAt"`
 	Account   AccountRef `json:"account"`
-	State     string     `json:"state"` // preparing / sealed
+	Layout    string     `json:"layout,omitempty"` // "38"（缺省）或 "4x"
+	State     string     `json:"state"`            // preparing / sealed
 	Items     []Item     `json:"items"`
 }
 
@@ -185,6 +186,9 @@ func (m *Manager) srcPath(root wx.Root, session, rel string) (string, error) {
 	if err := validSession(session); err != nil {
 		return "", err
 	}
+	if root.Layout == wx.Layout4x {
+		return wx.Fence(root.AccountDir, filepath.ToSlash(rel))
+	}
 	combined := session + "/" + filepath.ToSlash(rel)
 	return wx.Fence(root.MessageTemp, combined)
 }
@@ -207,13 +211,14 @@ func (m *Manager) Preflight(root wx.Root, files []index.File) ([]Failure, error)
 	if len(files) == 0 {
 		return nil, ErrNoSelection
 	}
-	if root.MessageTemp == "" {
+	base := root.BaseDir()
+	if base == "" {
 		return nil, fmt.Errorf("%w: 缺少微信数据目录", ErrInvalidItem)
 	}
 	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
 		return nil, err
 	}
-	ok, err := sameVolume(root.MessageTemp, m.Dir)
+	ok, err := sameVolume(base, m.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -234,17 +239,25 @@ func (m *Manager) checkFile(root wx.Root, f index.File, requireStat bool) error 
 	if f.Session == "" || f.Rel == "" {
 		return fmt.Errorf("%w: 缺少会话或相对路径", ErrInvalidItem)
 	}
-	// 只允许附件白名单目录：禁止数据库、配置、密钥。
-	first := strings.Split(filepath.ToSlash(f.Rel), "/")[0]
-	switch first {
-	case "Contact", "Session", "Group", "Account", "Authorization", "KeyValue", "MMappedKV":
-		return fmt.Errorf("%w: %s 不属于附件白名单", ErrInvalidItem, first)
+	relForCheck := filepath.ToSlash(f.Rel)
+	if root.Layout == wx.Layout4x {
+		if !wx.Cleanable4xRel(f.Rel) {
+			return fmt.Errorf("%w: %s 不在 4.x 清理白名单内", ErrInvalidItem, f.Rel)
+		}
+	} else {
+		// 3.8.x：只允许附件白名单目录：禁止数据库、配置、密钥。
+		first := strings.Split(relForCheck, "/")[0]
+		switch first {
+		case "Contact", "Session", "Group", "Account", "Authorization", "KeyValue", "MMappedKV":
+			return fmt.Errorf("%w: %s 不属于附件白名单", ErrInvalidItem, first)
+		}
+		relForCheck = f.Session + "/" + relForCheck
 	}
 	src, err := m.srcPath(root, f.Session, f.Rel)
 	if err != nil {
 		return err
 	}
-	target, err := wx.CheckNoSymlink(root.MessageTemp, f.Session+"/"+filepath.ToSlash(f.Rel))
+	target, err := wx.CheckNoSymlink(root.BaseDir(), relForCheck)
 	if err != nil {
 		if os.IsNotExist(err) {
 			if requireStat {
@@ -371,6 +384,10 @@ func (m *Manager) recoverBatch(batchDir string) (*Manifest, []Failure, error) {
 	var problems []Failure
 	active := 0
 	root, rootErr := man.Account.root()
+	layout := wx.ParseLayout(man.Layout)
+	if rootErr == nil {
+		root.Layout = layout
+	}
 	for i := range man.Items {
 		it := &man.Items[i]
 		if it.State != StatePending {
@@ -477,7 +494,7 @@ func (m *Manager) Move(ctx context.Context, root wx.Root, files []index.File) (B
 	if err := os.MkdirAll(m.dataDir(id), 0o700); err != nil {
 		return out, err
 	}
-	man := &Manifest{Version: ManifestVersion, BatchID: id, CreatedAt: now, Account: accountRefOf(root), State: "preparing"}
+	man := &Manifest{Version: ManifestVersion, BatchID: id, CreatedAt: now, Account: accountRefOf(root), Layout: root.Layout.String(), State: "preparing"}
 	man.Items = make([]Item, 0, len(files))
 	intentIDs := make([]string, 0, len(files))
 	for _, f := range files {
@@ -635,6 +652,7 @@ func (m *Manager) Restore(ctx context.Context, batchID string, ids []string) (Re
 	if err != nil {
 		return res, err
 	}
+	root.Layout = wx.ParseLayout(man.Layout)
 	// 先检查原父目录不经过符号链接
 	for i := range man.Items {
 		if !pick[i] {
@@ -670,8 +688,14 @@ func (m *Manager) Restore(ctx context.Context, batchID string, ids []string) (Re
 			continue
 		}
 		// 校验原路径的父目录链无符号链接（最后一级 src 允许不存在）
-		if err := checkRestoreParents(root.MessageTemp, it.Session, it.Rel); err != nil {
-			res.Failed = append(res.Failed, Failure{ID: it.ID, Name: it.Name, Reason: err.Error()})
+		var parentErr error
+		if root.Layout == wx.Layout4x {
+			parentErr = checkRestoreParents4x(root.AccountDir, it.Rel)
+		} else {
+			parentErr = checkRestoreParents(root.MessageTemp, it.Session, it.Rel)
+		}
+		if parentErr != nil {
+			res.Failed = append(res.Failed, Failure{ID: it.ID, Name: it.Name, Reason: parentErr.Error()})
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
@@ -851,4 +875,45 @@ func (m *Manager) ReadJournal(batchID string) ([]journalEntry, error) {
 		out = append(out, e)
 	}
 	return out, sc.Err()
+}
+
+func checkRestoreParents4x(accountDir, rel string) error {
+	if _, err := wx.Fence(accountDir, filepath.ToSlash(rel)); err != nil {
+		return err
+	}
+	if !wx.Cleanable4xRel(rel) {
+		return fmt.Errorf("%w: %s 不在 4.x 清理白名单内", ErrInvalidItem, rel)
+	}
+	st, err := os.Lstat(accountDir)
+	if err != nil {
+		return err
+	}
+	if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return fmt.Errorf("%w: 账号目录不是普通目录", ErrInvalidItem)
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	cur := accountDir
+	for i, p := range parts {
+		if p == "" || p == "." {
+			continue
+		}
+		if i == len(parts)-1 {
+			break // 最后一级是文件，允许不存在
+		}
+		cur = filepath.Join(cur, p)
+		st, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				break
+			}
+			return err
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: %s 是符号链接", ErrInvalidItem, cur)
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("%w: %s 不是目录", ErrInvalidItem, cur)
+		}
+	}
+	return nil
 }

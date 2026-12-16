@@ -18,12 +18,84 @@ var (
 	ErrInvalidRoot  = errors.New("不是有效的微信数据目录")
 )
 
-// Root 描述一个微信 3.8.x 账号的数据根。
+// Layout 是微信数据结构版本。
+type Layout uint8
+
+const (
+	Layout38 Layout = iota
+	Layout4x
+)
+
+func (l Layout) String() string {
+	if l == Layout4x {
+		return "4x"
+	}
+	return "38"
+}
+
+// ParseLayout 解析清单中的布局标识。
+func ParseLayout(s string) Layout {
+	if s == "4x" {
+		return Layout4x
+	}
+	return Layout38
+}
+
+// Root 描述一个微信账号的数据根。
 type Root struct {
-	AccountDir  string // .../<version>/<md5(wxid)>
-	MessageTemp string // AccountDir/Message/MessageTemp
-	AvatarDir   string // AccountDir/Avatar（可能不存在）
+	AccountDir  string // 3.8: .../<version>/<md5(wxid)>；4.x: xwechat_files/<账号>
+	MessageTemp string // 仅 3.8.x：AccountDir/Message/MessageTemp
+	AvatarDir   string // 3.8.x：AccountDir/Avatar（可能不存在）
 	AccountHash string // 账号目录名
+	Layout      Layout
+}
+
+// Is4x 报告是否为微信 4.x 无密钥布局。
+func (r Root) Is4x() bool { return r.Layout == Layout4x }
+
+// BaseDir 是清理候选的基准目录（3.8.x: MessageTemp；4.x: 账号目录）。
+func (r Root) BaseDir() string {
+	if r.Layout == Layout4x {
+		return r.AccountDir
+	}
+	return r.MessageTemp
+}
+
+// FilePath 返回文件绝对路径并校验路径围栏与符号链接。
+// rel 对于 3.8.x 是相对 MessageTemp/<session> 的路径；对于 4.x 是相对账号目录的路径。
+func (r Root) FilePath(session, rel string) (string, error) {
+	if r.Layout == Layout4x {
+		return CheckNoSymlink(r.AccountDir, filepath.ToSlash(rel))
+	}
+	return CheckNoSymlink(r.MessageTemp, session+"/"+filepath.ToSlash(rel))
+}
+
+// RelFromAccount 返回文件相对于账号目录的路径（用于隔离区清单）。
+func (r Root) RelFromAccount(session, rel string) (string, error) {
+	if r.Layout == Layout4x {
+		clean, err := Fence(r.AccountDir, filepath.ToSlash(rel))
+		if err != nil {
+			return "", err
+		}
+		back, err := filepath.Rel(r.AccountDir, clean)
+		if err != nil {
+			return "", err
+		}
+		return filepath.ToSlash(back), nil
+	}
+	if session == "" || session == "." || session == ".." || strings.ContainsAny(session, `/\\`) {
+		return "", fmt.Errorf("%w: 非法会话标识 %q", ErrInvalidRoot, session)
+	}
+	base := r.BaseDir()
+	clean, err := CheckNoSymlink(base, session+"/"+filepath.ToSlash(rel))
+	if err != nil {
+		return "", err
+	}
+	back, err := filepath.Rel(r.AccountDir, clean)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(back), nil
 }
 
 // Category 是附件类型，按 MessageTemp/<session>/ 下的一级目录归类。
@@ -107,9 +179,8 @@ func isThumbName(lower string) bool {
 	return false
 }
 
-// DiscoverAccounts 在默认位置查找所有微信 3.8.x 账号，按最近修改时间降序
-// （最近活跃的账号在前）。没有任何账号时返回 ErrNoData；此时若发现 4.x
-// 的 xwechat_files 目录，返回 ErrUnsupported；权限不足返回 ErrNoPermission。
+// DiscoverAccounts 在默认位置查找所有微信账号（3.8.x 与 4.x），
+// 按最近修改时间降序（最近活跃的账号在前）。权限不足返回 ErrNoPermission。
 func DiscoverAccounts() ([]Root, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -130,60 +201,79 @@ func Discover() (Root, error) {
 	return rs[0], nil
 }
 
-// discoverIn 便于测试时注入 home，返回所有合法账号。
+// discoverIn 便于测试时注入 home，返回所有合法账号（3.8.x + 4.x）。
 func discoverIn(home string) ([]Root, error) {
-	base := filepath.Join(home, "Library", "Containers", "com.tencent.xinWeChat",
-		"Data", "Library", "Application Support", "com.tencent.xinWeChat")
-	entries, err := os.ReadDir(base)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			if has4x(home) {
-				return nil, fmt.Errorf("%w: 检测到微信 4.x 的 xwechat_files 目录", ErrUnsupported)
-			}
-			return nil, fmt.Errorf("%w: 未找到微信数据目录", ErrNoData)
-		}
-		if errors.Is(err, os.ErrPermission) {
-			return nil, fmt.Errorf("%w: %v", ErrNoPermission, err)
-		}
-		return nil, err
-	}
-
-	// 3.8.x 结构：<base>/<版本目录>/<账号哈希>/Message/MessageTemp
 	var candidates []Root
 	seen := map[string]bool{}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+	add := func(r Root) {
+		abs := filepath.Clean(r.AccountDir)
+		if !seen[abs] {
+			seen[abs] = true
+			candidates = append(candidates, r)
 		}
-		verDir := filepath.Join(base, e.Name())
-		accts, err := os.ReadDir(verDir)
+	}
+
+	// 3.8.x：<base>/<版本目录>/<账号哈希>/Message/MessageTemp
+	base := filepath.Join(home, "Library", "Containers", "com.tencent.xinWeChat",
+		"Data", "Library", "Application Support", "com.tencent.xinWeChat")
+	if entries, err := os.ReadDir(base); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return nil, fmt.Errorf("%w: %v", ErrNoPermission, err)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	} else {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			verDir := filepath.Join(base, e.Name())
+			accts, err := os.ReadDir(verDir)
+			if err != nil {
+				if errors.Is(err, os.ErrPermission) {
+					return nil, fmt.Errorf("%w: %v", ErrNoPermission, err)
+				}
+				continue
+			}
+			for _, a := range accts {
+				if !a.IsDir() {
+					continue
+				}
+				if r, err := Validate(filepath.Join(verDir, a.Name())); err == nil {
+					add(r)
+				} else if errors.Is(err, ErrNoPermission) {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	// 4.x：<xwechat_files>/<账号>/db_storage
+	for _, root := range []string{
+		filepath.Join(home, "Library", "Containers", "com.tencent.xinWeChat", "Data", "Documents", "xwechat_files"),
+		filepath.Join(home, "Documents", "xwechat_files"),
+	} {
+		entries, err := os.ReadDir(root)
 		if err != nil {
 			if errors.Is(err, os.ErrPermission) {
 				return nil, fmt.Errorf("%w: %v", ErrNoPermission, err)
 			}
 			continue
 		}
-		for _, a := range accts {
-			if !a.IsDir() {
+		for _, e := range entries {
+			if !e.IsDir() {
 				continue
 			}
-			if r, err := Validate(filepath.Join(verDir, a.Name())); err == nil {
-				abs := filepath.Clean(r.AccountDir)
-				if !seen[abs] {
-					seen[abs] = true
-					candidates = append(candidates, r)
-				}
-			} else if errors.Is(err, ErrNoPermission) {
-				return nil, err
+			acct := filepath.Join(root, e.Name())
+			if st, err := os.Stat(filepath.Join(acct, "db_storage")); err != nil || !st.IsDir() {
+				continue
 			}
+			add(Root{AccountDir: filepath.Clean(acct), AccountHash: e.Name(), Layout: Layout4x})
 		}
 	}
+
 	if len(candidates) == 0 {
-		// 只有没有任何 3.8.x 账号时，才把 4.x 目录当作错误报告。
-		if has4x(home) {
-			return nil, fmt.Errorf("%w: 检测到微信 4.x 的 xwechat_files 目录", ErrUnsupported)
-		}
-		return nil, fmt.Errorf("%w: 未找到微信 3.8.x 账号数据", ErrNoData)
+		return nil, fmt.Errorf("%w: 未找到微信账号数据", ErrNoData)
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		ti, tj := dirModTime(candidates[i].AccountDir), dirModTime(candidates[j].AccountDir)
@@ -207,6 +297,27 @@ func has4x(home string) bool {
 	return false
 }
 
+func build4xRoot(accountDir string) (Root, error) {
+	accountDir = filepath.Clean(accountDir)
+	st, err := os.Stat(filepath.Join(accountDir, "db_storage"))
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return Root{}, fmt.Errorf("%w: %v", ErrNoPermission, err)
+		}
+		return Root{}, fmt.Errorf("%w: 缺少 db_storage 目录", ErrInvalidRoot)
+	}
+	if !st.IsDir() {
+		return Root{}, fmt.Errorf("%w: db_storage 不是目录", ErrInvalidRoot)
+	}
+	if _, err := os.ReadDir(filepath.Join(accountDir, "db_storage")); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return Root{}, fmt.Errorf("%w: %v", ErrNoPermission, err)
+		}
+		return Root{}, err
+	}
+	return Root{AccountDir: accountDir, AccountHash: filepath.Base(accountDir), Layout: Layout4x}, nil
+}
+
 func dirModTime(p string) int64 {
 	st, err := os.Stat(p)
 	if err != nil {
@@ -215,7 +326,7 @@ func dirModTime(p string) int64 {
 	return st.ModTime().UnixNano()
 }
 
-// Validate 校验用户给出的目录（账号目录或 MessageTemp 目录）是否为 3.8.x 结构。
+// Validate 校验用户给出的目录是否为微信账号目录（3.8.x 或 4.x）。
 func Validate(dir string) (Root, error) {
 	if dir == "" {
 		return Root{}, fmt.Errorf("%w: 空目录", ErrInvalidRoot)
@@ -227,24 +338,32 @@ func Validate(dir string) (Root, error) {
 	abs = filepath.Clean(abs)
 	base := filepath.Base(abs)
 	if base == "xwechat_files" {
-		return Root{}, fmt.Errorf("%w: 检测到微信 4.x 结构", ErrUnsupported)
+		return Root{}, fmt.Errorf("%w: 请选择 xwechat_files 下的具体账号目录", ErrInvalidRoot)
 	}
 
-	// 支持直接选择 MessageTemp。
+	// 支持直接选择 MessageTemp（3.8.x）。
 	if base == "MessageTemp" {
 		acct := filepath.Dir(filepath.Dir(abs))
 		return buildRoot(acct, abs)
 	}
-	// 传入 Message 目录时回退两级。
+	// 传入 Message 目录时回退两级（3.8.x）。
 	if base == "Message" {
 		acct := filepath.Dir(abs)
 		if r, err := buildRoot(acct, filepath.Join(abs, "MessageTemp")); err == nil {
 			return r, nil
 		}
 	}
-	// 4.x 结构特征。
+	// 4.x 账号目录：含 db_storage（或 msg）
 	if st, err := os.Stat(filepath.Join(abs, "db_storage")); err == nil && st.IsDir() {
-		return Root{}, fmt.Errorf("%w: 检测到微信 4.x 结构", ErrUnsupported)
+		return build4xRoot(abs)
+	}
+	if st, err := os.Stat(filepath.Join(abs, "msg")); err == nil && st.IsDir() {
+		if _, err := os.Stat(filepath.Join(abs, "db_storage")); err == nil || os.IsNotExist(err) {
+			// 只把同时具有 xwechat_files 特征的目录当作 4.x，避免误把普通目录当账号
+			if st2, err2 := os.Stat(filepath.Join(abs, "db_storage")); err2 == nil && st2.IsDir() {
+				return build4xRoot(abs)
+			}
+		}
 	}
 	return buildRoot(abs, filepath.Join(abs, "Message", "MessageTemp"))
 }

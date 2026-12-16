@@ -11,7 +11,7 @@ import (
 func defaultPickDir() (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Title:       "选择微信数据目录",
-		Message:     "请选择微信 3.8.x 的账号目录（包含 Message/MessageTemp），或直接选择 MessageTemp 目录",
+		Message:     "请选择微信账号目录：3.8.x 的账号目录（含 Message/MessageTemp）或 MessageTemp；4.x 的 xwechat_files 下具体账号目录（含 db_storage）",
 		ButtonLabel: "选择",
 		Directory:   true,
 	})

@@ -90,7 +90,9 @@ func (s *Snapshot) RemoveFiles(ids map[string]bool) *Snapshot {
 			}
 		}
 	}
-	return Rebuild(s.Root, files, s.Issues, s.ScannedAt, s.Sessions)
+	out := Rebuild(s.Root, files, s.Issues, s.ScannedAt, s.Sessions)
+	out.ProtectedBytes = s.ProtectedBytes
+	return out
 }
 
 // AddFiles 返回还原文件后的新快照（还原到微信目录后使用）。
@@ -117,5 +119,7 @@ func (s *Snapshot) AddFiles(added []File) *Snapshot {
 		f.Flags &^= wx.FlagShared | wx.FlagExternalLink
 		files = append(files, f)
 	}
-	return Rebuild(s.Root, files, s.Issues, s.ScannedAt, s.Sessions)
+	out := Rebuild(s.Root, files, s.Issues, s.ScannedAt, s.Sessions)
+	out.ProtectedBytes = s.ProtectedBytes
+	return out
 }

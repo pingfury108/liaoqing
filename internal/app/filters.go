@@ -344,7 +344,7 @@ func (a *App) fileToolbar(sid string, files *ui.Memo[[]index.File], listMode boo
 						return n
 					}
 				}
-				return shortID(sid)
+				return a.sessionLabel(sid)
 			}).Style(TinyMuted)
 		}
 		ui.Box().Style(s.Of(s.Width(150))).Children(func() {

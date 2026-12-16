@@ -23,7 +23,7 @@ type cacheEnvelope struct {
 
 // CachePath 返回某个账号对应的缓存文件路径。
 func CachePath(cacheDir string, root wx.Root) string {
-	sum := md5.Sum([]byte(filepath.Clean(root.MessageTemp)))
+	sum := md5.Sum([]byte(string(root.Layout) + "|" + filepath.Clean(root.BaseDir()) + "|" + filepath.Clean(root.AccountDir)))
 	key := shortHash(root.AccountHash) + "-" + hex.EncodeToString(sum[:6])
 	return filepath.Join(cacheDir, "scan-"+key+".gob")
 }

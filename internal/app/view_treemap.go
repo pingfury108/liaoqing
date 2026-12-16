@@ -166,10 +166,14 @@ func (a *App) sessionBlock(st index.SessionStats, r treemap.Rect) {
 			ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Width(s.Fill))).Children(func() {
 				a.sessionAvatarView(st, avatarSize)
 				ui.Column().Style(s.Of(s.Grow(1), s.MinWidth(0), s.Gap(1))).Children(func() {
-					ui.Text(shortID(st.Session)).Style(s.Of(
-						s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold),
-						s.SingleLine(true),
-					))
+					if _, pseudo := wx.PseudoSessionLabel(st.Session); pseudo {
+						ui.Text(a.sessionLabel(st.Session)).Style(s.Of(s.FontSize(12.5), s.FontWeight(s.Semibold), s.SingleLine(true)))
+					} else {
+						ui.Text(shortID(st.Session)).Style(s.Of(
+							s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold),
+							s.SingleLine(true),
+						))
+					}
 					if w >= 118 && h >= 74 {
 						ui.Text(formatBytes(st.LogicalBytes)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Bold), s.SingleLine(true)))
 					}
@@ -191,6 +195,8 @@ func (a *App) sessionBlock(st index.SessionStats, r treemap.Rect) {
 			ui.Dynamic(func() {
 				if n := nameSig.Get(); n != "" {
 					ui.Text(n).Style(s.Of(s.FontSize(12.5), s.FontWeight(s.Semibold), s.SingleLine(true), s.Grow(1), s.MinWidth(0)))
+				} else if _, pseudo := wx.PseudoSessionLabel(st.Session); pseudo {
+					ui.Text(a.sessionLabel(st.Session)).Style(s.Of(s.FontSize(12.5), s.FontWeight(s.Semibold), s.SingleLine(true), s.Grow(1), s.MinWidth(0)))
 				} else {
 					ui.Text(shortID(st.Session)).Style(s.Of(
 						s.Font("monospace"), s.FontSize(12), s.FontWeight(s.Semibold),
@@ -214,11 +220,11 @@ func (a *App) sessionAvatarView(st index.SessionStats, size float32) {
 	style := s.Of(s.Width(size), s.Height(size))
 	if sig := a.avatarSignal(st); sig != nil {
 		ui.Dynamic(func() {
-			ui.Avatar(shortID(st.Session), sig.Get()).Style(style)
+			ui.Avatar(a.sessionLabel(st.Session), sig.Get()).Style(style)
 		})
 		return
 	}
-	ui.Avatar(shortID(st.Session), nil).Style(style)
+	ui.Avatar(a.sessionLabel(st.Session), nil).Style(style)
 }
 
 // sessionAvatarByID 按会话 ID 显示头像（详情页头部使用）。
@@ -229,7 +235,7 @@ func (a *App) sessionAvatarByID(sid string, size float32) {
 			return
 		}
 	}
-	ui.Avatar(shortID(sid), nil).Style(s.Of(s.Width(size), s.Height(size)))
+	ui.Avatar(a.sessionLabel(sid), nil).Style(s.Of(s.Width(size), s.Height(size)))
 }
 
 // fileTreemapPane 是文件级矩形树图（含筛选栏）：面积 ∝ 文件大小。
@@ -303,7 +309,7 @@ func (a *App) fileBlock(f index.File, snap *index.Snapshot, r treemap.Rect, show
 	)
 	block := ui.Box().Style(style).
 		Label("文件方块 " + f.Name).
-		Tooltip(fmt.Sprintf("%s\n%s · %s/%s/", f.Name, formatBytes(f.Size), shortID(f.Session), f.Dir))
+		Tooltip(fmt.Sprintf("%s\n%s · %s/%s/", f.Name, formatBytes(f.Size), a.sessionLabel(f.Session), f.Dir))
 	large := w >= 100 && h >= 50
 	if !large {
 		block.OnClick(func() { a.toggleFile(f.ID) })
@@ -349,7 +355,7 @@ func (a *App) fileTreemapMeta(f index.File, snap *index.Snapshot, showSession bo
 	if showSession {
 		name := a.aliases[aliasKey(accountHashForRoot(a.Root), f.Session)]
 		if name == "" {
-			name = shortID(f.Session)
+			name = a.sessionLabel(f.Session)
 		}
 		parts = append(parts, name)
 	}

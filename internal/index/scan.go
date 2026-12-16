@@ -63,15 +63,16 @@ type Progress struct {
 
 // Snapshot 是一次扫描的不可变结果。
 type Snapshot struct {
-	Root         wx.Root
-	ScannedAt    time.Time
-	Sessions     []SessionStats // 按逻辑大小降序
-	Files        []File
-	Groups       []LinkGroup
-	Issues       []Issue
-	LogicalBytes int64
-	DedupBytes   int64
-	index        map[string]int32
+	Root           wx.Root
+	ScannedAt      time.Time
+	Sessions       []SessionStats // 按逻辑大小降序
+	Files          []File
+	Groups         []LinkGroup
+	Issues         []Issue
+	LogicalBytes   int64
+	DedupBytes     int64
+	ProtectedBytes int64 // 4.x 受保护目录（db_storage/config/resource/未识别等）占用量，仅统计
+	index          map[string]int32
 }
 
 // FileIndex 返回 FileID 在 Files 中的下标。
@@ -107,6 +108,9 @@ type sessionAcc struct {
 
 // Scan 只读扫描 root.MessageTemp。它不写任何文件，也不读取消息数据库。
 func Scan(ctx context.Context, root wx.Root, onProgress func(Progress)) (*Snapshot, error) {
+	if root.Layout == wx.Layout4x {
+		return scan4x(ctx, root, onProgress)
+	}
 	snap := &Snapshot{
 		Root:      root,
 		ScannedAt: time.Now(),

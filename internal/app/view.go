@@ -293,6 +293,20 @@ func (a *App) sidebar() {
 				}
 				return "上次扫描 " + snap.ScannedAt.Local().Format("01-02 15:04")
 			}).Style(TinyMuted)
+			ui.Show(func() bool {
+				snap := a.Snap.Get()
+				return snap != nil && snap.ProtectedBytes > 0
+			}, func() {
+				ui.Text(func() string {
+					return "受保护目录 " + formatBytes(a.Snap.Get().ProtectedBytes) + "（仅统计）"
+				}).Style(TinyMuted)
+			})
+			ui.Show(func() bool {
+				m := a.modelByDir(a.Current.Get())
+				return m != nil && m.Root.Is4x()
+			}, func() {
+				ui.Text("微信 4.x · 无密钥文件分析模式").Style(TinyMuted)
+			})
 		})
 
 		ui.Box().Style(s.Of(s.Padding(0, 12, 8, 12))).Children(func() {
@@ -310,7 +324,8 @@ func (a *App) sidebar() {
 			for _, st := range snap.Sessions {
 				if q != "" {
 					alias := strings.ToLower(a.aliasSignal(acct, st.Session).Get())
-					if !strings.Contains(strings.ToLower(st.Session), q) && !strings.Contains(alias, q) {
+					label := strings.ToLower(a.sessionLabel(st.Session))
+					if !strings.Contains(strings.ToLower(st.Session), q) && !strings.Contains(alias, q) && !strings.Contains(label, q) {
 						continue
 					}
 				}
@@ -362,6 +377,8 @@ func (a *App) sessionRow(st index.SessionStats) {
 				ui.Dynamic(func() {
 					if n := nameSig.Get(); n != "" {
 						ui.Text(n).Style(s.Of(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true), s.Grow(1), s.MinWidth(0)))
+					} else if _, pseudo := wx.PseudoSessionLabel(st.Session); pseudo {
+						ui.Text(a.sessionLabel(st.Session)).Style(s.Of(s.FontSize(12.5), s.FontWeight(s.Semibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true)))
 					} else {
 						ui.Text(shortID(st.Session)).Style(s.Of(s.Font("monospace"), s.FontSize(12.5), s.FontWeight(s.Semibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true)))
 					}
@@ -427,13 +444,13 @@ func (a *App) main() {
 					[]pageBtn{{"重新检测", func() { a.startScan() }}, {"选择目录…", func() { a.chooseAccountDir() }}},
 					nil)
 			case StatusUnsupported:
-				a.statePage("检测到微信 4.x 数据结构",
-					"在 xwechat_files 下发现了新版存储结构。当前版本仅支持 macOS 微信 3.8.x 的 MessageTemp 结构，4.x 支持在后续版本提供。",
-					[]pageBtn{{"重新检测", func() { a.startScan() }}},
+				a.statePage("不支持的数据结构",
+					"当前版本支持微信 3.8.x 的账号目录/MessageTemp，以及微信 4.x 的 xwechat_files 账号目录（无密钥文件分析模式）。",
+					[]pageBtn{{"重新检测", func() { a.startScan() }}, {"选择目录…", func() { a.chooseAccountDir() }}},
 					nil)
 			case StatusNoData:
 				a.statePage("没有找到微信数据",
-					"没有在默认位置找到微信 3.8.x 的附件目录。可以手动选择账号目录或 MessageTemp 目录。",
+					"没有在默认位置找到微信账号目录。可以手动选择 3.8.x 账号目录/MessageTemp，或 4.x 的 xwechat_files 账号目录。",
 					[]pageBtn{{"选择目录…", func() { a.chooseAccountDir() }}, {"重新检测", func() { a.startScan() }}},
 					nil)
 			case StatusError:
@@ -567,9 +584,9 @@ func (a *App) sessionDetail(sid string) {
 				ui.Dynamic(func() {
 					if n := nameSig.Get(); n != "" {
 						ui.Text(n).Style(s.Of(s.FontSize(17), s.FontWeight(s.Bold), s.SingleLine(true))).Tooltip("会话标识 " + sid)
-						ui.Text(shortID(sid)).Style(s.Of(s.Font("monospace"), s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))).Tooltip("完整标识 " + sid)
+						ui.Text(a.sessionLabel(sid)).Style(s.Of(s.Font("monospace"), s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))).Tooltip("完整标识 " + sid)
 					} else {
-						ui.Text(shortID(sid)).Style(s.Of(s.Font("monospace"), s.FontSize(17), s.FontWeight(s.Bold), s.SingleLine(true))).Tooltip("完整标识 " + sid)
+						ui.Text(a.sessionLabel(sid)).Style(s.Of(s.Font("monospace"), s.FontSize(17), s.FontWeight(s.Bold), s.SingleLine(true))).Tooltip("完整标识 " + sid)
 					}
 				})
 			})

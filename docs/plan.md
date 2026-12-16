@@ -424,6 +424,7 @@ func (a *App) View(c *ui.Context)  // 主线程渲染入口
 - 全局大文件页：顶栏「大文件」入口，跨会话按大小列出全部文件，可按「全部 / 原始视频 / 缩略图」切换，支持勾选、预览、右键操作；页面内同样支持「列表 / 方块」切换，方块按文件大小跨会话绘制并在元信息中显示所属会话。
 - 文件右键菜单：用默认应用预览、在访达中显示、复制文件路径、复制会话标识、选中/取消选中。
 - 方块图片缩略图：文件级方块中图片足够大时懒加载真实缩略图（最大边 160px，`golang.org/x/image/draw` 缩放；视频/文档保留类型色块与标记）。
+- 微信 4.x 无密钥文件分析：`wx.Layout` 区分 3.8/4.x；发现 `xwechat_files/<账号>/db_storage`；4.x 仅扫描文件系统，`msg/attach/<md5>` 图片/转发归为会话，`msg/video`、`msg/file`、`cache/temp/business/migrate` 归为「未归属视频」「未归属文件」「缓存与临时」伪会话；`db_storage/config/resource/apm_record` 及未知目录只统计受保护大小、不进入候选；白名单（`msg/attach/`、`msg/video/`、`msg/file/`、`msg/migrate/`、`cache/`、`temp/`、`business/`）与隔离区 manifest `layout` 字段支持 4.x 移入/还原；不读数据库、不取钥；`.dat` 加密图片禁用系统预览并提示；UI 显示「微信 4.x · 无密钥文件分析模式」与受保护目录统计。
 - 根目录 `main.go` + `mygo.json` + `resources/icon.png`：MyGo 原生 GUI 入口与打包配置（`go tool mygo dev` / `go tool mygo build` 已验证）。
 - 门标：扫描核心实机核对得到 491 会话 / 约 65k 文件 / 逻辑 12.63 GiB / 去重 12.03 GiB / 2,062 个硬链接组，与需求基线一致；全量测试通过。
 

@@ -555,7 +555,15 @@ func (a *App) filePath(f index.File) (string, error) {
 	if f.Session == "" || f.Rel == "" {
 		return "", fmt.Errorf("缺少文件路径")
 	}
-	return wx.CheckNoSymlink(a.Root.MessageTemp, f.Session+"/"+filepath.ToSlash(f.Rel))
+	return a.Root.FilePath(f.Session, f.Rel)
+}
+
+// sessionLabel 返回会话的回退显示名：4.x 伪会话显示中文名，其余为短标识。
+func (a *App) sessionLabel(session string) string {
+	if label, ok := wx.PseudoSessionLabel(session); ok {
+		return label
+	}
+	return shortID(session)
 }
 
 func (a *App) filePathError(f index.File, err error) string {
@@ -566,8 +574,12 @@ func (a *App) filePathError(f index.File, err error) string {
 }
 
 // openFile 用系统默认应用打开附件，方便快速预览以决定是否清理。
-// 只允许打开当前账号 MessageTemp 白名单内、非符号链接的真实文件。
+// 只允许打开当前账号白名单内、非符号链接的真实文件。
 func (a *App) openFile(f index.File) {
+	if a.Root.Is4x() && strings.HasSuffix(strings.ToLower(f.Name), ".dat") {
+		a.showResult("无法预览", []string{f.Name + "：微信 4.x 的 .dat 图片为加密格式，未取钥模式无法直接预览"})
+		return
+	}
 	path, err := a.filePath(f)
 	if err != nil {
 		a.showResult("无法预览", []string{a.filePathError(f, err)})
