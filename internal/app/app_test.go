@@ -437,7 +437,7 @@ func TestStartupDoesNotAutoScan(t *testing.T) {
 	}
 	tt := ui.NewTester(a.View, 1100, 720)
 	txt := allText(tt)
-	for _, want := range []string{"开始体检", "开始扫描", "尚未扫描"} {
+	for _, want := range []string{"开始体检", "开始扫描", "未扫描"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("startup page missing %q:\n%s", want, txt)
 		}
@@ -677,7 +677,17 @@ func TestStartupLoadsCacheWithoutScanning(t *testing.T) {
 	if strings.Contains(allText(tt), "开始扫描") {
 		t.Fatalf("should show cached data, not start page")
 	}
-	if !strings.Contains(allText(tt), "上次扫描 ") {
-		t.Fatalf("cache time hint missing:\n%s", allText(tt))
+	if strings.Contains(allText(tt), "上次扫描 ") || strings.Contains(allText(tt), "去重后 ") {
+		t.Fatalf("secondary summary should be hidden until hover:\n%s", allText(tt))
+	}
+	if err := tt.Hover("总占用"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(700 * time.Millisecond)
+	if !strings.Contains(allText(tt), "上次扫描 ") || !strings.Contains(allText(tt), "去重后 ") {
+		t.Fatalf("cache details missing from tooltip:\n%s", allText(tt))
+	}
+	if strings.Contains(allText(tt), "数据较旧") {
+		t.Fatalf("fresh cache should not show stale hint:\n%s", allText(tt))
 	}
 }

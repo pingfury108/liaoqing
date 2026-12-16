@@ -61,10 +61,9 @@ var (
 		s.Direction(s.Vertical),
 		s.Background(colSidebar),
 	)
-	summaryStyle = s.Of(s.Direction(s.Vertical), s.Padding(14, 16, 10, 16), s.Gap(1))
+	summaryStyle = s.Of(s.Direction(s.Vertical), s.Padding(10, 16, 8, 16), s.Gap(1))
 	labelStyle   = s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 	bigStyle     = s.Of(s.FontSize(21), s.FontWeight(s.Bold))
-	subStyle     = s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 	mutedStyle   = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	TinyMuted    = s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	monoIDStyle  = s.Of(s.Font("monospace"), s.FontSize(12.5), s.FontWeight(s.Semibold))
@@ -259,53 +258,65 @@ func accountSummary(m *AccountModel) string {
 
 // ---------- 侧栏 ----------
 
+const summaryStaleAfter = 7 * 24 * time.Hour
+
+func (a *App) summaryTooltip() string {
+	snap := a.Snap.Get()
+	if snap == nil {
+		return "尚未扫描"
+	}
+	lines := []string{
+		fmt.Sprintf("去重后 %s · %d 个会话", formatBytes(snap.DedupBytes), len(snap.Sessions)),
+	}
+	if !snap.ScannedAt.IsZero() {
+		lines = append(lines, "上次扫描 "+snap.ScannedAt.Local().Format("01-02 15:04"))
+	}
+	if snap.ProtectedBytes > 0 {
+		lines = append(lines, "受保护目录 "+formatBytes(snap.ProtectedBytes)+"（仅统计，未计入上方占用）")
+	}
+	if m := a.modelByDir(a.Current.Get()); m != nil && m.Root.Is4x() {
+		lines = append(lines, "微信 4.x · 无密钥文件分析模式")
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (a *App) sidebar() {
 	ui.Column().Style(sidebarStyle).Children(func() {
 		ui.Column().Style(summaryStyle).Children(func() {
-			ui.Text("总占用").Style(labelStyle)
+			ui.Text("总占用").Style(labelStyle).Tooltip(a.summaryTooltip)
 			ui.Text(func() string {
 				snap := a.Snap.Get()
 				if snap == nil {
 					return "—"
 				}
 				return formatBytes(snap.LogicalBytes)
-			}).Style(bigStyle)
-			ui.Text(func() string {
+			}).Style(bigStyle).Tooltip(a.summaryTooltip)
+			ui.Show(func() bool {
 				snap := a.Snap.Get()
 				if snap == nil {
-					switch Status(a.Status.Get()) {
-					case StatusNoPermission:
-						return "无权读取"
-					case StatusUnsupported:
-						return "不支持的微信版本"
-					case StatusNoData:
-						return "未找到数据"
-					default:
-						return "尚未扫描 · 点击开始扫描"
-					}
+					return true
 				}
-				return fmt.Sprintf("去重后 %s · %d 个会话", formatBytes(snap.DedupBytes), len(snap.Sessions))
-			}).Style(subStyle)
-			ui.Text(func() string {
-				snap := a.Snap.Get()
-				if snap == nil || snap.ScannedAt.IsZero() {
-					return ""
-				}
-				return "上次扫描 " + snap.ScannedAt.Local().Format("01-02 15:04")
-			}).Style(TinyMuted)
-			ui.Show(func() bool {
-				snap := a.Snap.Get()
-				return snap != nil && snap.ProtectedBytes > 0
+				return !snap.ScannedAt.IsZero() && time.Since(snap.ScannedAt) > summaryStaleAfter
 			}, func() {
 				ui.Text(func() string {
-					return "受保护目录 " + formatBytes(a.Snap.Get().ProtectedBytes) + "（仅统计）"
+					snap := a.Snap.Get()
+					if snap == nil {
+						switch Status(a.Status.Get()) {
+						case StatusNoPermission:
+							return "无权读取"
+						case StatusUnsupported:
+							return "不支持的微信版本"
+						case StatusNoData:
+							return "未找到数据"
+						default:
+							return "未扫描"
+						}
+					}
+					if !snap.ScannedAt.IsZero() {
+						return "数据较旧"
+					}
+					return ""
 				}).Style(TinyMuted)
-			})
-			ui.Show(func() bool {
-				m := a.modelByDir(a.Current.Get())
-				return m != nil && m.Root.Is4x()
-			}, func() {
-				ui.Text("微信 4.x · 无密钥文件分析模式").Style(TinyMuted)
 			})
 		})
 

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/pingfury108/liaoqing/internal/index"
@@ -39,9 +40,22 @@ func TestWeChat4xNoKeyUI(t *testing.T) {
 	tt := ui.NewTester(a.View, 1100, 720)
 
 	txt := allText(tt)
-	for _, want := range []string{"微信 4.x · 无密钥文件分析模式", "受保护目录", "未归属视频", "未归属文件", "缓存与临时"} {
+	for _, want := range []string{"未归属视频", "未归属文件", "缓存与临时"} {
 		if !strings.Contains(txt, want) {
 			t.Fatalf("4x main UI missing %q:\n%s", want, txt)
+		}
+	}
+	if strings.Contains(txt, "无密钥文件分析模式") || strings.Contains(txt, "受保护目录") {
+		t.Fatalf("4x mode/protected info should be tucked into tooltip:\n%s", txt)
+	}
+	if err := tt.Hover("总占用"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(700 * time.Millisecond)
+	tip := allText(tt)
+	for _, want := range []string{"微信 4.x · 无密钥文件分析模式", "受保护目录 400 B", "去重后 "} {
+		if !strings.Contains(tip, want) {
+			t.Fatalf("4x tooltip missing %q:\n%s", want, tip)
 		}
 	}
 	// 进入未归属视频伪会话
