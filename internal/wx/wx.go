@@ -182,11 +182,11 @@ func isThumbName(lower string) bool {
 // DiscoverAccounts 在默认位置查找所有微信账号（3.8.x 与 4.x），
 // 按最近修改时间降序（最近活跃的账号在前）。权限不足返回 ErrNoPermission。
 func DiscoverAccounts() ([]Root, error) {
-	home, err := os.UserHomeDir()
+	home, err := platformHome()
 	if err != nil {
 		return nil, err
 	}
-	return discoverIn(home)
+	return discoverPlatformAccounts(home)
 }
 
 // Discover 返回最近活跃的一个账号（兼容单账号场景）。
