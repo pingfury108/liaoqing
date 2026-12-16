@@ -122,6 +122,13 @@
 
 ## 介绍视频
 
+<video controls width="100%" poster="video/liaoqing-intro-poster.png">
+  <source src="video/liaoqing-intro.mp4" type="video/mp4" />
+  你的环境不支持内嵌视频，请直接<a href="video/liaoqing-intro.mp4">下载观看</a>。
+</video>
+
+▶ [直接观看 / 下载 MP4](video/liaoqing-intro.mp4) · [封面图](video/liaoqing-intro-poster.png)（30 秒 · 1920×1080 · 30fps）
+
 介绍视频由 MotionScript（`mos`）以代码生成（原生 TSX 合成，GPU 渲染）：
 
 - 源文件：`video/intro.tsx`
